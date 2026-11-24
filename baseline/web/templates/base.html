@@ -4,20 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2efe6">
-  <meta name="description" content="Baseline Lab Demo is a fictional preventive lab testing experience.">
-  <title>{% block title %}Baseline Lab Demo{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('web.static', filename='baseline.css') }}">
+  <meta name="description" content="Lifelong is a fictional preventive lab testing experience.">
+  <title>{% block title %}Lifelong{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('web.static', filename='lifelong.css') }}">
   <link rel="icon" href="{{ url_for('web.static', filename='favicon.png') }}" type="image/png">
   {% block styles %}{% endblock %}
-  {% block scripts %}{% endblock %}
+  {% block scripts %}
+    {% if live_revision is defined %}
+      <script src="{{ url_for('web.static', filename='live-page.js') }}" defer data-revision="{{ live_revision }}"
+              {% if demo_collection_wait_ms is defined and demo_collection_wait_ms is not none %}
+                data-wait-ms="{{ demo_collection_wait_ms }}"
+                {% if request.endpoint == 'web.portal.book' %}data-next-url="{{ url_for('web.member') }}"{% endif %}
+              {% endif %}></script>
+    {% endif %}
+  {% endblock %}
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="wrap header-inner">
-      <a class="brand" href="{{ url_for('web.landing') }}" aria-label="Baseline Lab Demo home">
+      <a class="brand" href="{{ url_for('web.member' if g.member else 'web.landing') }}" aria-label="Lifelong home">
         <span class="brand-mark" aria-hidden="true"><i></i></span>
-        <span>Baseline Lab <small>DEMO</small></span>
+        <span>Lifelong <small>DEMO</small></span>
       </a>
       {% block navigation %}
         <nav class="site-nav" aria-label="Primary">
@@ -29,7 +37,7 @@
       <div class="header-actions">
         {% block header_actions %}
           {% if g.member %}
-            <a class="button button-small" href="{{ url_for('web.member') }}">My baseline</a>
+            <a class="button button-small" href="{{ url_for('web.member') }}">My Lifelong</a>
           {% else %}
             <a class="header-sign-in" href="{{ url_for('web.member') }}">Sign in</a>
             <a class="button button-small" href="{{ url_for('web.join') }}">Get started <span aria-hidden="true">↗</span></a>
@@ -41,7 +49,7 @@
   {% block main %}{% endblock %}
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <div><strong>Baseline Lab Demo</strong><span>Fictional lab testing experience</span></div>
+      <div><strong>Lifelong</strong><span>Fictional lab testing experience</span></div>
       <nav aria-label="Footer">
         <a href="{{ url_for('web.landing') }}#faq">FAQ</a>
         <a href="{{ url_for('web.member') }}">Member access</a>

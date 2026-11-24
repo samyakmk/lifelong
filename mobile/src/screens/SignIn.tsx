@@ -1,12 +1,14 @@
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useRef, useState } from "react";
 import { Keyboard, KeyboardAvoidingView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { errorMessage } from "../api";
+import type { RootStack } from "../navigation";
 import { useSession } from "../session";
 import { Brand, Button, color, ErrorNote, Icon, Panel, ScreenScroll, styles } from "../ui";
 
-export function SignIn() {
+export function SignIn({ navigation }: NativeStackScreenProps<RootStack, "SignIn">) {
     const session = useSession();
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -46,16 +48,16 @@ export function SignIn() {
                     </View>
                     <Panel style={local.form}>
                         <Text accessibilityRole="header" style={styles.sectionTitle}>Member sign in</Text>
-                        <Text style={styles.body}>Use the same account as the Baseline website.</Text>
+                        <Text style={styles.body}>Use the same account as the Lifelong website.</Text>
                         {(error || session.notice) && <ErrorNote text={error ?? session.notice ?? ""} />}
-                        <View style={local.field}>
-                            <Text style={local.label}>Email address</Text>
+                        <View style={styles.authField}>
+                            <Text style={styles.authLabel}>Email address</Text>
                             <TextInput
                                 accessibilityLabel="Email address"
                                 testID="sign-in-email"
                                 value={email}
                                 onChangeText={setEmail}
-                                style={local.input}
+                                style={styles.authInput}
                                 autoCapitalize="none"
                                 autoCorrect={false}
                                 autoComplete="username"
@@ -64,15 +66,15 @@ export function SignIn() {
                                 onSubmitEditing={() => passwordInput.current?.focus()}
                             />
                         </View>
-                        <View style={local.field}>
-                            <Text style={local.label}>Password</Text>
+                        <View style={styles.authField}>
+                            <Text style={styles.authLabel}>Password</Text>
                             <TextInput
                                 accessibilityLabel="Password"
                                 testID="sign-in-password"
                                 ref={passwordInput}
                                 value={password}
                                 onChangeText={setPassword}
-                                style={local.input}
+                                style={styles.authInput}
                                 autoComplete="current-password"
                                 secureTextEntry
                                 returnKeyType="go"
@@ -80,8 +82,9 @@ export function SignIn() {
                             />
                         </View>
                         <Button label={busy ? "Signing in…" : "Sign in"} icon="arrow.right" busy={busy} onPress={() => void submit()} />
+                        <Button label="Register" variant="quiet" disabled={busy} onPress={() => navigation.navigate("Register")} />
                     </Panel>
-                    <Text style={styles.small}>Baseline Lab Demo · Use synthetic account details.</Text>
+                    <Text style={styles.small}>Lifelong · Use synthetic account details.</Text>
                 </ScreenScroll>
             </KeyboardAvoidingView>
         </SafeAreaView>
@@ -94,7 +97,4 @@ const local = StyleSheet.create({
     heroTitle: { color: color.surface, fontFamily: "Georgia", fontSize: 32, letterSpacing: -1.1 },
     heroCaption: { color: color.light, fontSize: 15, lineHeight: 21 },
     form: { gap: 12 },
-    field: { gap: 5 },
-    label: { fontSize: 14, color: color.ink, fontWeight: "600" },
-    input: { minHeight: 48, borderWidth: 1, borderColor: color.line, borderRadius: 11, backgroundColor: color.canvas, paddingHorizontal: 12, paddingVertical: 9, color: color.ink, fontSize: 16 },
 });

@@ -3,9 +3,9 @@ from pathlib import Path
 
 from flask import current_app, g
 
-from .catalog import PLAN
+from .catalog import DRAW_CENTERS
 from .demo_identity import initialize_staff
-from .schedule import seed_slots
+from .schedule import seed_slots, timestamp
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 
@@ -34,10 +34,15 @@ def initialize():
         order_columns = db.execute("PRAGMA table_info(orders)").fetchall()
         if not any(column["name"] == "approved_at" for column in order_columns):
             db.execute("ALTER TABLE orders ADD COLUMN approved_at TEXT")
-        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_appointment_per_slot ON appointments(slot_id)")
         db.execute(
+            """UPDATE orders SET status = 'approved', approved_at = COALESCE(approved_at, ?)
+               WHERE status = 'awaiting_review'""",
+            (timestamp(),),
+        )
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_appointment_per_slot ON appointments(slot_id)")
+        db.executemany(
             "INSERT OR IGNORE INTO draw_centers (code, name) VALUES (?, ?)",
-            (PLAN.draw_center_code, PLAN.draw_center),
+            [(code, center.name) for code, center in DRAW_CENTERS.items()],
         )
         initialize_staff(db)
         seed_slots(db)

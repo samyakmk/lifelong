@@ -1,16 +1,20 @@
-.portal-nav { display: flex; gap: 8px; }
-.portal-nav a {
-    min-height: 44px;
+.header-inner:has(.portal-nav) { justify-content: flex-start; gap: clamp(20px, 3vw, 36px); }
+.header-inner:has(.portal-nav) .header-actions { margin-inline-start: auto; }
+.portal-nav { display: flex; align-self: stretch; gap: 8px; }
+.portal-nav a, .results-nav a {
     display: inline-flex;
     align-items: center;
-    padding: 0 15px;
-    border-radius: 7px;
-    color: var(--green);
+    min-height: 44px;
+    padding: 3px 12px 0;
+    border-bottom: 3px solid transparent;
+    color: var(--muted);
     font-size: .9rem;
-    font-weight: 700;
+    font-weight: 680;
     text-decoration: none;
 }
-.portal-nav a:hover, .portal-nav [aria-current] { background: #e5ebdf; }
+.portal-nav a:hover, .results-nav a:hover { border-bottom-color: #acbca4; color: var(--forest); }
+.portal-nav a[aria-current="page"], .results-nav a[aria-current="page"] { border-bottom-color: var(--green); color: var(--forest); }
+.portal-nav a:focus-visible, .results-nav a:focus-visible { outline-offset: -4px; }
 .portal-home { align-items: start; }
 .portal-stack { display: grid; gap: 13px; align-content: start; min-width: 0; }
 .portal-home .member-next { min-height: 220px; }
@@ -29,7 +33,48 @@
 }
 .portal-book-grid { margin-top: 20px; }
 .portal-book-location .eyebrow { margin-bottom: 9px; }
-.portal-book-location p + .button, .portal-empty .button { margin-top: 14px; }
+.portal-empty .button { margin-top: 14px; }
+.draw-picker { max-width: 790px; }
+.draw-search { margin-top: 18px; }
+.draw-search label { display: block; margin-bottom: 5px; font-size: .9rem; font-weight: 700; }
+.draw-search-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.draw-search-fields input {
+    flex: 1 1 130px;
+    min-width: 0;
+    max-width: 260px;
+    min-height: 50px;
+    padding: 8px 11px;
+    border: 1px solid #aeb8a7;
+    border-radius: 6px;
+    background: #fffef9;
+    color: var(--ink);
+}
+.draw-search .fine-print { margin-top: 7px; }
+.draw-search-result { margin-top: 23px; color: var(--muted); font-size: .85rem; font-weight: 700; }
+.draw-center-list { margin: 7px 0 0; padding: 0; list-style: none; }
+.draw-center-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    padding-block: 14px;
+    border-top: 1px solid var(--line);
+}
+.draw-center-option:last-child { padding-bottom: 0; }
+.draw-center-option h3 { font-size: 1.28rem; }
+.draw-center-option p { margin-top: 3px; color: var(--muted); font-size: .85rem; }
+.draw-center-actions, .draw-book-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.draw-book-actions { margin-top: 14px; }
+.draw-distance {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #e9eee2;
+    color: var(--forest);
+    font-size: .8rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
 .portal-calendar .portal-muted { margin-top: 6px; }
 .calendar-days { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin: 18px 0; }
 .calendar-days a {
@@ -75,27 +120,16 @@
     flex-wrap: wrap;
 }
 .results-nav {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    max-width: 530px;
-    gap: 4px;
-    margin: 9px 0 22px;
-    padding: 4px;
-    background: #e5ebdf;
-    border-radius: 9px;
+    display: flex;
+    gap: clamp(6px, 1.5vw, 18px);
+    margin-bottom: clamp(16px, 2vw, 24px);
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
 }
 .results-nav a {
-    display: grid;
-    place-items: center;
-    min-height: 43px;
-    border-radius: 6px;
-    color: var(--forest);
-    font-size: .9rem;
-    font-weight: 700;
-    text-decoration: none;
+    flex: none;
+    padding-inline: clamp(8px, 2.2vw, 18px);
 }
-.results-nav a:hover { background: #dbe5d5; }
-.results-nav a[aria-current] { background: var(--forest); color: var(--card); }
 .report-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); }
 .portal-select { display: grid; gap: 6px; }
 .portal-select label { font-size: .9rem; font-weight: 700; }
@@ -197,23 +231,20 @@
 .chat-suggestions button:hover { background: #e4ebdf; }
 
 @media (max-width: 740px) {
-    .portal-nav { gap: 2px; }
-    .portal-nav a { min-height: 38px; padding: 0 8px; font-size: .82rem; }
     .portal-book-grid, .report-layout, .trend-layout, .chat-layout, .insight-grid { grid-template-columns: minmax(0, 1fr); }
     .portal-home .member-next { min-height: 0; }
-    .results-nav { margin-bottom: 14px; }
     .trend-figure { padding-inline: 3px; }
 }
 @media (max-width: 500px) {
     .header-inner:has(.portal-nav) {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
-        gap: 6px;
-        padding-block: 8px 6px;
+        gap: 4px 12px;
+        padding-block-start: 8px;
     }
+    .header-inner:has(.portal-nav) .brand { justify-self: start; }
     .header-inner:has(.portal-nav) .header-actions { grid-column: 2; grid-row: 1; }
-    .portal-nav { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .portal-nav a { justify-content: center; }
+    .portal-nav { grid-column: 1 / -1; margin-inline-start: 16px; }
     .portal-select div { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
     .biomarker-group th, .biomarker-group td { font-size: .79rem; }
 }

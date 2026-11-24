@@ -35,11 +35,11 @@ export function Icon({ name, size = 20, tint = color.forest }: {
 
 export function Brand() {
     return (
-        <View style={styles.brand} accessible accessibilityLabel="Baseline Lab Demo">
+        <View style={styles.brand} accessible accessibilityLabel="Lifelong">
             <View style={styles.mark}>
                 <Icon name="waveform.path.ecg" size={21} tint={color.lime} />
             </View>
-            <Text style={styles.brandText}>Baseline Lab</Text>
+            <Text style={styles.brandText}>Lifelong</Text>
         </View>
     );
 }
@@ -137,6 +137,9 @@ export const styles = StyleSheet.create({
     small: { color: color.muted, fontSize: 13, lineHeight: 18 },
     overline: { color: color.muted, fontSize: 12, fontWeight: "700", letterSpacing: 0.9, textTransform: "uppercase" },
     panel: { borderRadius: 20, padding: 16, backgroundColor: color.surface, borderWidth: 1, borderColor: color.line, gap: 8 },
+    authField: { gap: 5 },
+    authLabel: { fontSize: 14, color: color.ink, fontWeight: "600" },
+    authInput: { minHeight: 48, borderWidth: 1, borderColor: color.line, borderRadius: 11, backgroundColor: color.canvas, paddingHorizontal: 12, paddingVertical: 9, color: color.ink, fontSize: 16 },
     row: { flexDirection: "row", alignItems: "center", gap: 10 },
     separated: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
     button: { minHeight: 48, borderRadius: 14, paddingHorizontal: 15, paddingVertical: 10, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8 },

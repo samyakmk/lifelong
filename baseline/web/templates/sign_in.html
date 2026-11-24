@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Sign in · Baseline Lab Demo{% endblock %}
+{% block title %}Sign in · Lifelong{% endblock %}
 {% block navigation %}{% endblock %}
 {% block header_actions %}<a class="button button-small" href="{{ url_for('web.join') }}">Get started <span aria-hidden="true">↗</span></a>{% endblock %}
 {% block main %}
@@ -16,6 +16,6 @@
     <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
     <div class="form-actions"><button class="button" type="submit">Sign in <span aria-hidden="true">→</span></button></div>
   </form>
-  <p class="onboarding-footnote">New to Baseline? <a href="{{ url_for('web.join') }}">Get started</a></p>
+  <p class="onboarding-footnote">New to Lifelong? <a href="{{ url_for('web.join') }}">Get started</a></p>
 </main>
 {% endblock %}

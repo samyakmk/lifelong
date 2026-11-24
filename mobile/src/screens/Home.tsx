@@ -1,4 +1,5 @@
 import type { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
+import { useFocusEffect } from "@react-navigation/native";
 import type { CompositeScreenProps } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useCallback, useState } from "react";
@@ -19,8 +20,18 @@ export function Home({ navigation }: Props) {
     const { memberRequest, signOut } = useSession();
     const load = useCallback((signal: AbortSignal) => memberRequest<Dashboard>("/member", { signal }), [memberRequest]);
     const dashboard = useRemote(load);
+    const { reload } = dashboard;
+    const collectionWait = dashboard.data?.demo_collection_wait_ms;
     const [signOutError, setSignOutError] = useState<string | null>(null);
     const [signingOut, setSigningOut] = useState(false);
+
+    useFocusEffect(useCallback(() => {
+        if (collectionWait == null) {
+            return;
+        }
+        const timer = setTimeout(() => void reload(), collectionWait);
+        return () => clearTimeout(timer);
+    }, [collectionWait, reload]));
 
     async function leave() {
         setSigningOut(true);

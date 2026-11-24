@@ -6,7 +6,7 @@ from . import create_app, instance_directory
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the local Baseline Lab Demo website.")
+    parser = argparse.ArgumentParser(description="Run the local Lifelong website.")
     parser.add_argument("--port", type=int, default=5050)
     parser.add_argument("--fresh", action="store_true", help="Start with a separate empty database.")
     parser.add_argument("--seed", action="store_true", help="Seed the prepared member without starting the server.")
@@ -17,7 +17,7 @@ def main():
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="demo-", dir=directory))
     app = create_app(directory)
-    print(f"Baseline database: {app.config['DATABASE']}", flush=True)
+    print(f"Lifelong database: {app.config['DATABASE']}", flush=True)
     if options.seed:
         from .db import get_db
         from .seed import seed_prepared_member

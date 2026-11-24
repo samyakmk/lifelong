@@ -3,16 +3,23 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from .accounts import normalize_email
 
 STAFF_EMAIL = "staff@example.test"
-STAFF_PASSWORD = "BaselineStaffDemo-27!"
+STAFF_PASSWORD = "staff"
+_LEGACY_STAFF_PASSWORD = "BaselineStaffDemo-27!"
 PREPARED_EMAIL = "casey.harper@example.test"
 PREPARED_PASSWORD = "BaselineCaseyDemo-27!"
 
 
 def initialize_staff(db):
-    if db.execute("SELECT 1 FROM staff_users WHERE email = ?", (STAFF_EMAIL,)).fetchone() is None:
+    staff = db.execute("SELECT id, password_hash FROM staff_users WHERE email = ?", (STAFF_EMAIL,)).fetchone()
+    if staff is None:
         db.execute(
             "INSERT INTO staff_users (email, password_hash) VALUES (?, ?)",
             (STAFF_EMAIL, generate_password_hash(STAFF_PASSWORD)),
+        )
+    elif check_password_hash(staff["password_hash"], _LEGACY_STAFF_PASSWORD):
+        db.execute(
+            "UPDATE staff_users SET password_hash = ? WHERE id = ?",
+            (generate_password_hash(STAFF_PASSWORD), staff["id"]),
         )
 
 

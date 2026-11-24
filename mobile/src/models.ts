@@ -26,6 +26,7 @@ export interface Dashboard {
     order: { id: number; status: OrderStatus; status_label: string; draw_center: string } | null;
     next_step: { title: string; detail: string } | null;
     appointment: Appointment | null;
+    demo_collection_wait_ms: number | null;
 }
 
 export interface Slot {

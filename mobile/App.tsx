@@ -7,6 +7,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import type { MemberTabs, RootStack } from "./src/navigation";
 import { Book } from "./src/screens/Book";
 import { Home } from "./src/screens/Home";
+import { Register } from "./src/screens/Register";
 import { Results } from "./src/screens/Results";
 import { SignIn } from "./src/screens/SignIn";
 import { SessionProvider, useSession } from "./src/session";
@@ -54,18 +55,24 @@ function MemberApp() {
     if (restoring) {
         return (
             <SafeAreaView style={[styles.screen, { justifyContent: "center" }]}>
-                <Loading label="Opening Baseline…" />
+                <Loading label="Opening Lifelong…" />
             </SafeAreaView>
         );
-    }
-    if (!token) {
-        return <SignIn />;
     }
     return (
         <NavigationContainer theme={theme}>
             <Stack.Navigator screenOptions={{ headerTintColor: color.forest, headerShadowVisible: false, contentStyle: styles.screen }}>
-                <Stack.Screen name="Member" component={Tabs} options={{ headerShown: false }} />
-                <Stack.Screen name="Book" component={Book} options={{ title: "Book a draw", headerBackButtonDisplayMode: "minimal" }} />
+                {token ? (
+                    <>
+                        <Stack.Screen name="Member" component={Tabs} options={{ headerShown: false }} />
+                        <Stack.Screen name="Book" component={Book} options={{ title: "Book a draw", headerBackButtonDisplayMode: "minimal" }} />
+                    </>
+                ) : (
+                    <>
+                        <Stack.Screen name="SignIn" component={SignIn} options={{ headerShown: false }} />
+                        <Stack.Screen name="Register" component={Register} options={{ headerBackButtonDisplayMode: "minimal" }} />
+                    </>
+                )}
             </Stack.Navigator>
         </NavigationContainer>
     );

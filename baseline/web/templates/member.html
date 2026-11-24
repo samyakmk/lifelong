@@ -1,6 +1,6 @@
 {% extends "portal/base.html" %}
 {% from "portal/_appointment.html" import visit_details %}
-{% block title %}Member home · Baseline Lab Demo{% endblock %}
+{% block title %}Member home · Lifelong{% endblock %}
 {% block main %}
 <main id="main" class="wrap member-page">
   <h1>Hi, <em>{{ g.member.name.split()[0] }}.</em></h1>
@@ -10,7 +10,6 @@
       <section class="member-card member-next" aria-labelledby="member-next">
         <p class="eyebrow"><span class="signal-dot"></span> {{ order.status_label }}</p>
         <h2 id="member-next">{{ next_step.title }}</h2>
-        {% if order.status == 'awaiting_review' %}<p>Your demo order is confirmed.</p>{% endif %}
         <p>{{ next_step.detail }}</p>
         {% if order.status == 'approved' %}
           <a class="button button-lime" href="{{ url_for('web.portal.book') }}">Book a draw <span aria-hidden="true">→</span></a>
@@ -31,8 +30,10 @@
           <dl>
             <div><dt>Order</dt><dd>#{{ "%04d" | format(order.id) }}</dd></div>
             <div><dt>Panel</dt><dd>{{ plan.name if order.kind == 'baseline' else 'Follow-up panel' }}</dd></div>
-            <div><dt>Draw partner</dt><dd>{{ order.draw_center }}</dd></div>
-            <div><dt>Purchase</dt><dd>{{ order.purchase_status | capitalize }} · ${{ "%g" | format(order.amount_cents / 100) }}</dd></div>
+            <div><dt>Draw center</dt><dd>{{ appointment.draw_center.name if appointment else 'Choose when booking' }}</dd></div>
+            {% if order.kind == 'baseline' %}
+              <div><dt>Annual plan</dt><dd>{{ order.purchase_status | capitalize }} · ${{ "%g" | format(order.amount_cents / 100) }} per year</dd></div>
+            {% endif %}
           </dl>
         </section>
       </div>
@@ -41,9 +42,11 @@
         <h2 id="order-progress">Order progress</h2>
         <ol class="order-timeline">
           {% for status, item in order_steps.items() %}
-            <li {% if status == order.status %}aria-current="step"{% endif %} {% if loop.index0 < active_index %}class="complete"{% endif %}>
-              <span class="timeline-dot" aria-hidden="true"></span>{{ item.label }}
-            </li>
+            {% if status != 'awaiting_review' or order.status == 'awaiting_review' %}
+              <li {% if status == order.status %}aria-current="step"{% endif %} {% if loop.index0 < active_index %}class="complete"{% endif %}>
+                <span class="timeline-dot" aria-hidden="true"></span>{{ item.label }}
+              </li>
+            {% endif %}
           {% endfor %}
         </ol>
       </section>

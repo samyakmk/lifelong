@@ -1,6 +1,12 @@
 {% extends "portal/base.html" %}
 {% from "portal/_appointment.html" import visit_details %}
-{% block title %}Book a draw · Baseline Lab Demo{% endblock %}
+{% block title %}Book a draw · Lifelong{% endblock %}
+{% block scripts %}
+  {{ super() }}
+  {% if order and order.status == 'approved' and not center %}
+    <script src="{{ url_for('web.static', filename='draw-search.js') }}" defer></script>
+  {% endif %}
+{% endblock %}
 {% block main %}
 <main id="main" class="wrap member-page">
   <a class="text-link back-link" href="{{ url_for('web.member') }}"><span aria-hidden="true">←</span> Back to Home</a>
@@ -20,9 +26,35 @@
       </section>
     </div>
   {% elif order and order.status == 'approved' %}
-    {% if selected_day %}
+    {% if not center %}
+      <section class="member-card draw-picker" aria-labelledby="choose-center">
+        <h2 id="choose-center">Choose a draw center</h2>
+        <form class="draw-search" data-draw-search>
+          <label for="draw-zip">ZIP code</label>
+          <div class="draw-search-fields">
+            <input id="draw-zip" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]{5}"
+                   maxlength="5" placeholder="00000" required aria-describedby="draw-search-hint">
+            <button class="button" type="submit">Find centers</button>
+          </div>
+          <p id="draw-search-hint" class="fine-print">Use any five-digit ZIP to preview fictional centers and sample distances.</p>
+        </form>
+        <p class="draw-search-result" role="status" data-draw-search-result>{{ centers | length }} sample centers</p>
+        <ul class="draw-center-list" data-draw-centers>
+          {% for code, item in centers.items() %}
+            <li class="draw-center-option">
+              <div><h3>{{ item.name }}</h3><p>{{ item.area }}</p></div>
+              <div class="draw-center-actions">
+                <span class="draw-distance" data-distance>{{ item.distance }}</span>
+                <a class="button button-outline button-small" href="{{ url_for('web.portal.book', center=code) }}"
+                   aria-label="View times at {{ item.name }}">View times <span aria-hidden="true">→</span></a>
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% elif selected_day %}
       {% set day = days[selected_day] %}
-      <form class="portal-book-grid" method="post" action="{{ url_for('web.portal.book', day=selected_day) }}">
+      <form class="portal-book-grid" method="post" action="{{ url_for('web.portal.book', center=center_code, day=selected_day) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="order_id" value="{{ order.id }}">
         <section class="member-card portal-calendar" aria-labelledby="available-times">
@@ -30,7 +62,7 @@
           <p class="portal-muted">Choose a day and time at {{ center.name }}.</p>
           <nav class="calendar-days" aria-label="Available dates">
             {% for key, item in days.items() %}
-              <a href="{{ url_for('web.portal.book', day=key) }}" aria-label="{{ item.date.strftime('%A, %B') }} {{ item.date.day }}" {% if key == selected_day %}aria-current="date"{% endif %}>
+              <a href="{{ url_for('web.portal.book', center=center_code, day=key) }}" aria-label="{{ item.date.strftime('%A, %B') }} {{ item.date.day }}" {% if key == selected_day %}aria-current="date"{% endif %}>
                 <span>{{ item.date.strftime('%a') }}</span>
                 <strong>{{ item.date.day }}</strong>
                 <small>{{ item.date.strftime('%b') }}</small>
@@ -51,20 +83,24 @@
           <p class="eyebrow">DRAW LOCATION</p>
           <h2 id="book-location">{{ center.name }}</h2>
           <p class="portal-muted">{{ center.address }}</p>
-          <button class="button" type="submit">Confirm booking <span aria-hidden="true">→</span></button>
+          <div class="draw-book-actions">
+            <button class="button" type="submit">Confirm booking <span aria-hidden="true">→</span></button>
+            <a class="text-link" href="{{ url_for('web.portal.book') }}">Change center</a>
+          </div>
         </section>
       </form>
     {% else %}
       <section class="member-card portal-empty">
         <h2>No times available</h2>
         <p>Check for new slots at {{ center.name }}.</p>
-        <a class="button" href="{{ url_for('web.portal.book') }}">Refresh availability</a>
+        <a class="button" href="{{ url_for('web.portal.book', center=center_code) }}">Refresh availability</a>
+        <a class="text-link" href="{{ url_for('web.portal.book') }}">Choose another center</a>
       </section>
     {% endif %}
   {% else %}
     <section class="member-card portal-empty">
       <h2>{{ next_step.title if next_step else 'No order to book' }}</h2>
-      <p>{{ next_step.detail if next_step else 'Your booking options will appear when a lab order is approved.' }}</p>
+      <p>{{ next_step.detail if next_step else 'Your booking options will appear after you place a lab order.' }}</p>
       <a class="button" href="{{ url_for('web.member') }}">View order status <span aria-hidden="true">→</span></a>
     </section>
   {% endif %}

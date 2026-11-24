@@ -1,13 +1,21 @@
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .catalog import DRAW_TIMEZONE, PLAN
+from .catalog import DRAW_CENTERS, DRAW_TIMEZONE
 
 DRAW_ZONE = ZoneInfo(DRAW_TIMEZONE)
+DEMO_DRAW_DELAY_SECONDS = 15
 
 
 def timestamp(at=None):
     return (at or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="seconds")
+
+
+def demo_collection_time(booked_at):
+    booked = datetime.fromisoformat(booked_at)
+    if booked.tzinfo is None:
+        booked = booked.replace(tzinfo=UTC)
+    return booked + timedelta(seconds=DEMO_DRAW_DELAY_SECONDS)
 
 
 def draw_date(value):
@@ -28,7 +36,11 @@ def visit_time(value):
 
 
 def seed_slots(db):
-    center_id = db.execute("SELECT id FROM draw_centers WHERE code = ?", (PLAN.draw_center_code,)).fetchone()[0]
+    schedules = [
+        (center_id, DRAW_CENTERS[code].slot_times)
+        for center_id, code in db.execute("SELECT id, code FROM draw_centers ORDER BY id")
+        if code in DRAW_CENTERS
+    ]
     today = datetime.now(DRAW_ZONE).date()
     rows = []
     for days_ahead in range(1, 15):
@@ -36,6 +48,7 @@ def seed_slots(db):
         if day.weekday() < 5:
             rows.extend(
                 (center_id, timestamp(datetime.combine(day, clock, DRAW_ZONE)))
-                for clock in (time(9), time(10, 30), time(14))
+                for center_id, slot_times in schedules
+                for clock in slot_times
             )
     db.executemany("INSERT OR IGNORE INTO draw_slots (draw_center_id, starts_at) VALUES (?, ?)", rows)

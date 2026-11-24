@@ -12,7 +12,8 @@ DEFAULT_INSTANCE = Path(__file__).resolve().parent.parent / "instance"
 
 
 def instance_directory():
-    return Path(os.environ.get("BASELINE_INSTANCE_DIR", DEFAULT_INSTANCE)).resolve()
+    configured = os.environ.get("LIFELONG_INSTANCE_DIR") or os.environ.get("BASELINE_INSTANCE_DIR")
+    return Path(configured or DEFAULT_INSTANCE).resolve()
 
 
 def session_key(directory):

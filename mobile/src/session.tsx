@@ -12,6 +12,7 @@ interface Session {
     restoring: boolean;
     notice: string | null;
     signIn: (email: string, password: string) => Promise<void>;
+    register: (fields: Record<string, string>) => Promise<void>;
     signOut: () => Promise<void>;
     memberRequest: <T>(path: string, options?: ApiOptions) => Promise<T>;
 }
@@ -59,20 +60,29 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setToken(null);
     }, []);
 
+    const saveSession = useCallback(async (accessToken: string) => {
+        await removal.current;
+        await SecureStore.setItemAsync(
+            SESSION_KEY,
+            JSON.stringify({ url: API_BASE_URL, token: accessToken }),
+            { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY },
+        );
+        current.current = accessToken;
+        setNotice(null);
+        setToken(accessToken);
+    }, []);
+
     const signIn = useCallback(async (email: string, password: string) => {
         const result = await request<{ access_token: string }>("/auth/sign-in", {
             body: { email: email.trim(), password },
         });
-        await removal.current;
-        await SecureStore.setItemAsync(
-            SESSION_KEY,
-            JSON.stringify({ url: API_BASE_URL, token: result.access_token }),
-            { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY },
-        );
-        current.current = result.access_token;
-        setNotice(null);
-        setToken(result.access_token);
-    }, []);
+        await saveSession(result.access_token);
+    }, [saveSession]);
+
+    const register = useCallback(async (fields: Record<string, string>) => {
+        const result = await request<{ access_token: string }>("/auth/register", { body: fields });
+        await saveSession(result.access_token);
+    }, [saveSession]);
 
     const signOut = useCallback(async () => {
         const active = current.current;
@@ -106,7 +116,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     }, [clearSession]);
 
     return (
-        <SessionContext.Provider value={{ token, restoring, notice, signIn, signOut, memberRequest }}>
+        <SessionContext.Provider value={{ token, restoring, notice, signIn, register, signOut, memberRequest }}>
             {children}
         </SessionContext.Provider>
     );

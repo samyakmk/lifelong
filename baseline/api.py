@@ -5,17 +5,19 @@ from datetime import UTC, datetime, timedelta
 
 from flask import Blueprint, g, jsonify, request
 
-from .accounts import authenticate_member
+from .accounts import EmailInUse, authenticate_member, create_member, validate_signup
+from .catalog import CONSENT_TEXT, INTAKE_QUESTIONS, PLAN
 from .chat import MAX_QUESTION_LENGTH, SUGGESTIONS, answer_question, valid_question
 from .db import get_db
-from .fulfillment import WorkflowError, available_slots, book_slot
-from .orders import member_dashboard
+from .fulfillment import WorkflowError, available_slots, book_slot, publish_due_demo_reports
+from .orders import demo_collection_wait_ms, latest_member_order, member_dashboard
 from .results import insights, published_reports, trends
 from .schedule import timestamp
 
 api = Blueprint("api", __name__, url_prefix="/api/v1")
 TOKEN_LIFETIME = timedelta(hours=24)
 TOKEN_FORMAT = re.compile(r"[A-Za-z0-9_-]{43}")
+REGISTRATION_FIELDS = ("name", "email", "password", *INTAKE_QUESTIONS, "consent")
 
 
 def api_error(code, message, status):
@@ -32,7 +34,7 @@ def token_digest(token):
 
 @api.before_request
 def authorize():
-    if request.endpoint == "api.sign_in":
+    if request.endpoint in {"api.sign_in", "api.registration_form", "api.register"}:
         return None
     auth = request.authorization
     if auth is not None and auth.type == "bearer" and TOKEN_FORMAT.fullmatch(auth.token or ""):
@@ -43,6 +45,8 @@ def authorize():
             (g.token_digest, timestamp()),
         ).fetchone()
         if g.api_member is not None:
+            if request.endpoint != "api.sign_out":
+                publish_due_demo_reports(get_db(), g.api_member["id"])
             return None
     response, status = api_error("unauthorized", "A valid member bearer token is required.", 401)
     response.headers["WWW-Authenticate"] = "Bearer"
@@ -59,6 +63,17 @@ def body_too_large(_error):
     return api_error("body_too_large", "The request body is too large.", 413)
 
 
+def issue_session(db, member_id):
+    token = secrets.token_urlsafe(32)
+    expires_at = timestamp(datetime.now(UTC) + TOKEN_LIFETIME)
+    with db:
+        db.execute(
+            "INSERT INTO member_tokens (token_digest, member_id, expires_at) VALUES (?, ?, ?)",
+            (token_digest(token), member_id, expires_at),
+        )
+    return jsonify(access_token=token, token_type="Bearer", expires_at=expires_at)
+
+
 @api.post("/auth/sign-in")
 def sign_in():
     fields = request.get_json(silent=True)
@@ -71,14 +86,47 @@ def sign_in():
     member_id = authenticate_member(db, email, password)
     if member_id is None:
         return api_error("invalid_credentials", "That email and password didn’t match.", 401)
-    token = secrets.token_urlsafe(32)
-    expires_at = timestamp(datetime.now(UTC) + TOKEN_LIFETIME)
-    with db:
-        db.execute(
-            "INSERT INTO member_tokens (token_digest, member_id, expires_at) VALUES (?, ?, ?)",
-            (token_digest(token), member_id, expires_at),
-        )
-    return jsonify(access_token=token, token_type="Bearer", expires_at=expires_at)
+    return issue_session(db, member_id)
+
+
+@api.get("/auth/register")
+def registration_form():
+    return jsonify(
+        checkout_key=secrets.token_urlsafe(32),
+        consent_text=CONSENT_TEXT,
+        plan={"name": PLAN.name, "price": PLAN.price, "visits_per_year": PLAN.visits_per_year},
+        questions=[
+            {
+                "key": key,
+                "label": question,
+                "choices": [{"value": value, "label": label} for value, label in choices.items()],
+            }
+            for key, (question, choices) in INTAKE_QUESTIONS.items()
+        ],
+    )
+
+
+@api.post("/auth/register")
+def register():
+    fields = request.get_json(silent=True)
+    if not isinstance(fields, dict) or any(
+        not isinstance(fields.get(key, ""), str) for key in REGISTRATION_FIELDS
+    ):
+        return api_error("invalid_request", "Send registration fields as JSON strings.", 400)
+    checkout_key = fields.get("checkout_key")
+    if not isinstance(checkout_key, str) or not TOKEN_FORMAT.fullmatch(checkout_key):
+        return api_error("invalid_request", "Open a fresh registration form to continue.", 400)
+
+    signup, errors = validate_signup(fields)
+    if errors:
+        return api_error("invalid_registration", next(iter(errors.values())), 422)
+
+    db = get_db()
+    try:
+        member_id = create_member(db, signup, f"mobile:{checkout_key}")
+    except EmailInUse:
+        return api_error("email_in_use", "An account is already using this email. Sign in to continue.", 409)
+    return issue_session(db, member_id), 201
 
 
 @api.post("/auth/sign-out")
@@ -119,7 +167,10 @@ def book():
 
 @api.get("/member/reports")
 def reports():
-    return jsonify(reports=published_reports(get_db(), g.api_member["id"]))
+    db = get_db()
+    member_id = g.api_member["id"]
+    wait = demo_collection_wait_ms(latest_member_order(db, member_id))
+    return jsonify(reports=published_reports(db, member_id), demo_collection_wait_ms=wait)
 
 
 @api.get("/member/reports/<int:report_id>")

@@ -1,7 +1,8 @@
 {% extends "portal/base.html" %}
 {% from "portal/_results_parts.html" import sources, lab_range %}
-{% block title %}Results · Baseline Lab Demo{% endblock %}
+{% block title %}Results · Lifelong{% endblock %}
 {% block scripts %}
+  {% if tab != 'chat' %}{{ super() }}{% endif %}
   {% if tab == 'trends' and trend %}<script src="{{ url_for('web.static', filename='trend-chart.js') }}" defer></script>{% endif %}
 {% endblock %}
 {% block main %}
@@ -72,7 +73,7 @@
         </div>
       </div>
     {% else %}
-      <section class="member-card portal-empty"><h2>Reports pending</h2><p>Published reports will appear here after your draw and staff review.</p><a class="text-link" href="{{ url_for('web.member') }}">View order status <span aria-hidden="true">→</span></a></section>
+      <section class="member-card portal-empty"><h2>Reports pending</h2><p>Your sample report will appear here automatically after the demo draw.</p><a class="text-link" href="{{ url_for('web.member') }}">View order status <span aria-hidden="true">→</span></a></section>
     {% endif %}
   {% elif tab == 'trends' %}
     {% if trend %}
@@ -137,7 +138,7 @@
         {% if answer %}
           <p class="chat-question">{{ question }}</p>
           <section class="member-card chat-reply" aria-labelledby="reply-heading">
-            <h2 id="reply-heading">Baseline reply</h2>
+            <h2 id="reply-heading">Lifelong reply</h2>
             <p>{{ answer.answer }}</p>
             {% if answer.sources %}
               <h3>Sources</h3>

@@ -1,19 +1,23 @@
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, g, redirect, render_template, request, session, url_for
 
 from ..catalog import INTAKE_QUESTIONS
 from ..db import get_db
 from ..demo_identity import authenticate_staff
-from ..fulfillment import STAFF_ACTIONS, WorkflowError, fulfill_order
+from ..fulfillment import publish_due_demo_reports
 from ..orders import ORDER_STEPS, member_orders
 from ..results import reference_text, staff_reports
+from .live import render_live_page
 from .security import change_identity, valid_form
 
 staff = Blueprint("staff", __name__, url_prefix="/staff")
-ACTIONS_BY_STATUS = {action.before: (code, action.label) for code, action in STAFF_ACTIONS.items()}
-NEXT_ACTIONS = {
-    **{status: label for status, (_, label) in ACTIONS_BY_STATUS.items()},
-    "approved": "Await member booking",
-    "published": "Review published case",
+LEGACY_DRAW_TIMES = {"morning": "Morning", "afternoon": "Afternoon", "flexible": "Either works"}
+ORDER_PROGRESS = {
+    "awaiting_review": "Awaiting order approval",
+    "approved": "Awaiting member booking",
+    "booked": "Sample report pending",
+    "collected": "Preparing sample report",
+    "results_imported": "Awaiting publication",
+    "published": "Report available",
 }
 
 
@@ -31,6 +35,8 @@ def authorize():
             "staff/error.html", title="This form has expired",
             message="Open the staff queue to continue.",
         ), 400
+    if g.staff is not None and request.endpoint != "staff.sign_out":
+        publish_due_demo_reports(get_db())
     return None
 
 
@@ -62,53 +68,33 @@ def index():
                         WHEN 'approved' THEN 4 ELSE 5 END,
                     o.id DESC, m.id DESC"""
     ).fetchall()
-    return render_template("staff/queue.html", queue=queue, steps=ORDER_STEPS, next_actions=NEXT_ACTIONS)
-
-
-def render_case(member_id, error=None):
-    db = get_db()
-    member = None
-    if 0 < member_id <= 2**63 - 1:
-        member = db.execute(
-            "SELECT id, name, email, created_at FROM members WHERE id = ?", (member_id,)
-        ).fetchone()
-    if member is None:
-        abort(404)
-    intake = db.execute("SELECT * FROM intakes WHERE member_id = ?", (member_id,)).fetchone()
-    consents = db.execute(
-        "SELECT version, accepted_at FROM consents WHERE member_id = ? ORDER BY id", (member_id,)
-    ).fetchall()
-    return render_template(
-        "staff/case.html", member=member, intake=intake, consents=consents,
-        questions=INTAKE_QUESTIONS, orders=member_orders(db, member_id),
-        reports={report["order_id"]: report for report in staff_reports(db, member_id)},
-        steps=ORDER_STEPS, actions=ACTIONS_BY_STATUS, next_actions=NEXT_ACTIONS,
-        reference_text=reference_text, error=error,
-    )
+    return render_live_page("staff/queue.html", queue, queue=queue, steps=ORDER_STEPS, progress=ORDER_PROGRESS)
 
 
 @staff.get("/members/<int:member_id>")
 def case(member_id):
-    return render_case(member_id)
-
-
-@staff.post("/members/<int:member_id>/orders/<int:order_id>/<action>")
-def apply_order_action(member_id, order_id, action):
-    if not 0 < member_id <= 2**63 - 1 or not 0 < order_id <= 2**63 - 1:
+    if not 0 < member_id <= 2**63 - 1:
         abort(404)
-    try:
-        fulfill_order(get_db(), member_id, order_id, action)
-    except WorkflowError as error:
-        if error.status == 404:
+    db = get_db()
+    with db:
+        db.execute("BEGIN")
+        member = db.execute(
+            "SELECT id, name, email, created_at FROM members WHERE id = ?", (member_id,)
+        ).fetchone()
+        if member is None:
             abort(404)
-        return render_case(member_id, error=str(error)), error.status
-    flash({
-        "approve": "Order approved. The member can now book a draw.",
-        "collect": "Collection recorded.",
-        "import": "Sample results saved as a draft.",
-        "publish": "Report published to the member.",
-    }[action])
-    return redirect(url_for("staff.case", member_id=member_id, _anchor=f"order-{order_id}"), code=303)
+        intake = db.execute("SELECT * FROM intakes WHERE member_id = ?", (member_id,)).fetchone()
+        consents = db.execute(
+            "SELECT version, accepted_at FROM consents WHERE member_id = ? ORDER BY id", (member_id,)
+        ).fetchall()
+        orders = member_orders(db, member_id)
+        reports = {report["order_id"]: report for report in staff_reports(db, member_id)}
+    return render_live_page(
+        "staff/case.html", (member, intake, consents, orders, reports),
+        member=member, intake=intake, consents=consents, orders=orders, reports=reports,
+        questions=INTAKE_QUESTIONS, draw_times=LEGACY_DRAW_TIMES, steps=ORDER_STEPS,
+        reference_text=reference_text,
+    )
 
 
 @staff.post("/sign-out")

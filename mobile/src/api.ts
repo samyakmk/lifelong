@@ -1,5 +1,7 @@
 export const API_BASE_URL = (
-    process.env.EXPO_PUBLIC_BASELINE_API_URL?.trim() || "http://127.0.0.1:5050/api/v1"
+    process.env.EXPO_PUBLIC_LIFELONG_API_URL?.trim()
+    || process.env.EXPO_PUBLIC_BASELINE_API_URL?.trim()
+    || "http://127.0.0.1:5050/api/v1"
 ).replace(/\/+$/, "");
 
 export class ApiError extends Error {
@@ -52,7 +54,7 @@ export async function request<T>(path: string, options: ApiOptions = {}, token?:
         if (error instanceof ApiError || options.signal?.aborted) {
             throw error;
         }
-        throw new ApiError(0, "Can’t reach Baseline. Check that the local server is running and try again.");
+        throw new ApiError(0, "Can’t reach Lifelong. Check that the local server is running and try again.");
     } finally {
         clearTimeout(timeout);
         options.signal?.removeEventListener("abort", cancel);

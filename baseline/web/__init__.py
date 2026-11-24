@@ -7,7 +7,9 @@ from flask import (
 from ..accounts import EmailInUse, authenticate_member, create_member, validate_signup
 from ..catalog import CONSENT_TEXT, INTAKE_QUESTIONS, PLAN, TEST_GROUPS
 from ..db import get_db
+from ..fulfillment import publish_due_demo_reports
 from ..orders import ORDER_STEPS, member_dashboard
+from .live import render_live_page
 from .portal import portal
 from .security import change_identity, csrf_token, matches_session, valid_form
 
@@ -30,6 +32,8 @@ def prepare_request():
         ).fetchone()
         if g.member is None:
             change_identity("member_id")
+        elif request.endpoint == "web.member" or request.blueprint == "web.portal":
+            publish_due_demo_reports(get_db(), g.member["id"])
     else:
         g.member = None
 
@@ -108,7 +112,8 @@ def member():
         if request.method == "POST":
             return redirect(url_for("web.member"), code=303)
         dashboard = member_dashboard(get_db(), g.member)
-        return render_template("member.html", **dashboard, order_steps=ORDER_STEPS)
+        state = (dashboard["member"], dashboard["order"], dashboard["appointment"])
+        return render_live_page("member.html", state, **dashboard, order_steps=ORDER_STEPS)
 
     email = ""
     error = None

@@ -1,5 +1,5 @@
 {% extends "staff/base.html" %}
-{% block title %}{{ member.name }} · Baseline Lab Demo staff{% endblock %}
+{% block title %}{{ member.name }} · Lifelong staff{% endblock %}
 {% block main %}
 <main id="main" class="wrap staff-page">
   <a class="text-link back-link" href="{{ url_for('staff.index') }}"><span aria-hidden="true">←</span> Back to queue</a>
@@ -7,8 +7,6 @@
     <div><p class="eyebrow">MEMBER CASE</p><h1>{{ member.name }}</h1><p>{{ member.email }} · Joined {{ member.created_at | visit_time }}</p></div>
     <span class="status-pill">{{ orders | length }} {{ "order" if orders | length == 1 else "orders" }}</span>
   </div>
-  {% for message in get_flashed_messages() %}<p class="staff-notice" role="status">{{ message }}</p>{% endfor %}
-  {% if error %}<p class="form-notice" role="alert">{{ error }}</p>{% endif %}
   <div class="case-grid">
     <aside class="member-card case-intake">
       <h2>Intake</h2>
@@ -17,6 +15,9 @@
         {% for key, (question, choices) in questions.items() %}
           <div><dt>{{ question }}</dt><dd>{{ choices.get(intake[key], intake[key]) }}</dd></div>
         {% endfor %}
+        {% if intake.draw_time %}
+          <div><dt>Preferred draw time</dt><dd>{{ draw_times.get(intake.draw_time, intake.draw_time) }}</dd></div>
+        {% endif %}
         </dl>
         <p class="fine-print">Submitted {{ intake.submitted_at | visit_time }}</p>
       {% else %}
@@ -67,16 +68,6 @@
                 </ul>
               </details>
             </div>
-          {% endif %}
-
-          {% if order.status in actions %}
-            {% set action, label = actions[order.status] %}
-            <form class="case-action" method="post" action="{{ url_for('staff.apply_order_action', member_id=member.id, order_id=order.id, action=action) }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="button" type="submit">{{ label }} <span aria-hidden="true">→</span></button>
-            </form>
-          {% elif order.status == "approved" %}
-            <p class="case-wait">{{ next_actions[order.status] }} at {{ order.draw_center }}.</p>
           {% endif %}
         </section>
       {% else %}

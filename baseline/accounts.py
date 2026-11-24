@@ -3,7 +3,8 @@ from dataclasses import dataclass
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from .catalog import CONSENT_TEXT, CONSENT_VERSION, INTAKE_QUESTIONS, PLAN
+from .catalog import CONSENT_TEXT, CONSENT_VERSION, DEFAULT_DRAW_CENTER_CODE, INTAKE_QUESTIONS, PLAN
+from .schedule import timestamp
 
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
@@ -15,7 +16,6 @@ class Signup:
     password: str
     goal: str
     prior_testing: str
-    draw_time: str
 
 
 class EmailInUse(Exception):
@@ -36,8 +36,8 @@ def validate_signup(fields):
         errors["email"] = "Enter a valid demo email address."
     if not 1 <= len(name) <= 100:
         errors["name"] = "Enter a name of up to 100 characters."
-    if not 10 <= len(password) <= 128:
-        errors["password"] = "Use between 10 and 128 characters for your password."
+    if not 1 <= len(password) <= 128:
+        errors["password"] = "Enter a password of up to 128 characters."
     for key, (question, choices) in INTAKE_QUESTIONS.items():
         if fields.get(key) not in choices:
             errors[key] = f"Choose an answer for “{question}”"
@@ -45,9 +45,7 @@ def validate_signup(fields):
         errors["consent"] = "Confirm demo consent to place your order."
     if errors:
         return None, errors
-    return Signup(
-        email, name, password, fields["goal"], fields["prior_testing"], fields["draw_time"]
-    ), {}
+    return Signup(email, name, password, fields["goal"], fields["prior_testing"]), {}
 
 
 def authenticate_member(db, email, password):
@@ -87,8 +85,8 @@ def create_member(db, signup, checkout_key):
         ).lastrowid
         db.execute(
             """INSERT INTO intakes (member_id, goal, prior_testing, draw_time)
-               VALUES (?, ?, ?, ?)""",
-            (member_id, signup.goal, signup.prior_testing, signup.draw_time),
+               VALUES (?, ?, ?, '')""",
+            (member_id, signup.goal, signup.prior_testing),
         )
         db.execute(
             "INSERT INTO consents (member_id, version, consent_text) VALUES (?, ?, ?)",
@@ -100,8 +98,8 @@ def create_member(db, signup, checkout_key):
             (member_id, checkout_key, PLAN.code, PLAN.amount_cents),
         ).lastrowid
         db.execute(
-            """INSERT INTO orders (member_id, purchase_id, kind, draw_center_id)
-               VALUES (?, ?, 'baseline', (SELECT id FROM draw_centers WHERE code = ?))""",
-            (member_id, purchase_id, PLAN.draw_center_code),
+            """INSERT INTO orders (member_id, purchase_id, kind, draw_center_id, status, approved_at)
+               VALUES (?, ?, 'baseline', (SELECT id FROM draw_centers WHERE code = ?), 'approved', ?)""",
+            (member_id, purchase_id, DEFAULT_DRAW_CENTER_CODE, timestamp()),
         )
     return member_id

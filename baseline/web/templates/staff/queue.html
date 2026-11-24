@@ -1,23 +1,23 @@
 {% extends "staff/base.html" %}
-{% block title %}Fulfillment queue · Baseline Lab Demo{% endblock %}
+{% block title %}Fulfillment queue · Lifelong{% endblock %}
 {% block main %}
 <main id="main" class="wrap staff-page">
   <div class="staff-hero">
     <div>
       <p class="eyebrow"><span class="signal-dot"></span> STAFF WORKSPACE</p>
       <h1>Fulfillment <em>queue.</em></h1>
-      <p>Review signups and see what each order needs next.</p>
+      <p>Track member bookings and report publication.</p>
     </div>
     <dl class="queue-counts">
-      <div><dt>Awaiting review</dt><dd>{{ queue | selectattr('status', 'equalto', 'awaiting_review') | list | length }}</dd></div>
-      <div><dt>In fulfillment</dt><dd>{{ queue | selectattr('status', 'in', ['approved', 'booked', 'collected', 'results_imported']) | list | length }}</dd></div>
+      <div><dt>Ready to book</dt><dd>{{ queue | selectattr('status', 'equalto', 'approved') | list | length }}</dd></div>
+      <div><dt>In fulfillment</dt><dd>{{ queue | selectattr('status', 'in', ['awaiting_review', 'booked', 'collected', 'results_imported']) | list | length }}</dd></div>
       <div><dt>Published</dt><dd>{{ queue | selectattr('status', 'equalto', 'published') | list | length }}</dd></div>
     </dl>
   </div>
 
   {% if queue %}
     <section class="queue-board" aria-label="Member orders">
-      <div class="queue-labels" aria-hidden="true"><span>Member</span><span>Latest order</span><span>Next action</span></div>
+      <div class="queue-labels" aria-hidden="true"><span>Member</span><span>Latest order</span><span>Progress</span></div>
       <ul class="queue-list">
         {% for row in queue %}
           <li class="queue-row">
@@ -33,7 +33,7 @@
               {% endif %}
             </div>
             <div class="queue-next">
-              <div><strong>{{ next_actions.get(row.status, "Review member") }}</strong>
+              <div><strong>{{ progress.get(row.status, "No draw scheduled") }}</strong>
                 {% if row.published_draws %}<small>{{ row.published_draws }} published {{ "draw" if row.published_draws == 1 else "draws" }}</small>{% endif %}
               </div>
               <a class="text-link" href="{{ url_for('staff.case', member_id=row.id) }}" aria-label="Open case for {{ row.name }}">Open case <span aria-hidden="true">↗</span></a>

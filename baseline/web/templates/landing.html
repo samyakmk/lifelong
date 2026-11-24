@@ -1,16 +1,16 @@
 {% extends "base.html" %}
 {% block main %}
-<main id="main">
+<main id="main" class="landing">
   <section class="wrap hero" aria-labelledby="offer">
     <div class="hero-copy">
       <p class="eyebrow hero-label"><span class="signal-dot"></span> PREVENTIVE LAB TESTING</p>
       <h1 id="offer">Meet your <em>baseline.</em></h1>
-      <p class="hero-description">Start with one blood draw and get a record of the markers you can track over time.</p>
+      <p class="hero-description">Start with a baseline blood draw, then see how your markers change at your follow-up.</p>
       <div class="hero-actions">
         <a class="button button-lime" href="{{ url_for('web.join') }}">Get started <span aria-hidden="true">↗</span></a>
         <a class="text-link text-link-light" href="#how">How it works <span aria-hidden="true">↓</span></a>
       </div>
-      <p class="hero-price">{{ plan.price }} one time <span aria-hidden="true">·</span> Simulated purchase</p>
+      <p class="hero-price">{{ plan.price }} per year <span aria-hidden="true">·</span> Simulated purchase</p>
     </div>
     <div class="hero-visual">
       <div class="sample-card">
@@ -36,16 +36,10 @@
     </div>
   </section>
 
-  <div class="wrap benefit-strip" aria-label="Plan at a glance">
-    <div><strong>5</strong><span>test categories</span></div>
-    <div><strong>1</strong><span>draw-center visit</span></div>
-    <div><strong>{{ plan.price }}</strong><span>one-time price</span></div>
-  </div>
-
   <section id="tests" class="wrap section" aria-labelledby="tests-title">
     <div class="section-heading">
-      <div><p class="eyebrow">WHAT WE TEST</p><h2 id="tests-title">Inside the <em>Baseline Panel.</em></h2></div>
-      <p>Five groups of common lab markers, collected at a single visit.</p>
+      <div><p class="eyebrow">WHAT WE TEST</p><h2 id="tests-title">Inside the <em>{{ plan.name }}.</em></h2></div>
+      <p>Helios’s at-home test measures 1,000+ biomarkers from a drop of blood. Explore example categories from the Lifelong demo.</p>
     </div>
     <ul class="test-grid">
       {% for icon, title, description in test_groups %}
@@ -61,17 +55,17 @@
   <section id="how" class="draw-section" aria-labelledby="how-title">
     <div class="wrap draw-grid">
       <div class="draw-partner">
-        <p class="eyebrow"><span class="signal-dot"></span> DEMO DRAW PARTNER</p>
+        <p class="eyebrow"><span class="signal-dot"></span> DEMO DRAW CENTERS</p>
         <div class="draw-art" aria-hidden="true"><div class="draw-vial"></div><div class="draw-vial draw-vial-short"></div></div>
-        <h3>{{ plan.draw_center }}</h3>
-        <p>One fictional location for your baseline blood draw.</p>
+        <h3>Choose where to go.</h3>
+        <p>Compare fictional draw centers and find a time that works for you.</p>
       </div>
       <div class="draw-copy">
         <p class="eyebrow">HOW IT WORKS</p>
         <h2 id="how-title">From signup <em>to sample.</em></h2>
         <ol class="draw-steps">
-          <li><span class="step-number" aria-hidden="true">1</span><div><h3>Set up your account</h3><p>Answer three quick intake questions and place a simulated order.</p></div></li>
-          <li><span class="step-number" aria-hidden="true">2</span><div><h3>Get your order reviewed</h3><p>Review comes first. Once approved, the next step is booking your draw at {{ plan.draw_center }}.</p></div></li>
+          <li><span class="step-number" aria-hidden="true">1</span><div><h3>Set up your account</h3><p>Answer two quick intake questions and place a simulated order.</p></div></li>
+          <li><span class="step-number" aria-hidden="true">2</span><div><h3>Book your draw</h3><p>Search by ZIP code, choose a draw center, and pick an available time right after checkout.</p></div></li>
           <li><span class="step-number" aria-hidden="true">3</span><div><h3>Visit the draw center</h3><p>The partner collects your sample. After processing and review, your report is published to your account.</p></div></li>
         </ol>
       </div>
@@ -81,15 +75,15 @@
   <section id="pricing" class="wrap section plan-section" aria-labelledby="pricing-title">
     <div>
       <p class="eyebrow">PRICING</p>
-      <h2 id="pricing-title">One panel.<br><em>One price.</em></h2>
-      <p>Your price covers the panel and the draw-center visit. Follow the order’s progress in your member account.</p>
+      <h2 id="pricing-title">One annual <em>plan.</em></h2>
+      <p>Your annual fee covers a baseline draw and a follow-up draw. Track your visits and reports in your member account.</p>
     </div>
     <div class="plan-card">
       <h3>{{ plan.name }}</h3>
-      <p class="plan-price">{{ plan.price }} <small>one time</small></p>
+      <p class="plan-price">{{ plan.price }} <small>per year</small></p>
       <ul class="checklist">
-        <li>Five lab test categories</li>
-        <li>One visit at {{ plan.draw_center }}</li>
+        <li>Sample biomarker report</li>
+        <li>{{ plan.visits_per_year }} draw center visits per year</li>
         <li>A member account to track your order</li>
       </ul>
       <a class="button" href="{{ url_for('web.join') }}">Get started <span aria-hidden="true">↗</span></a>
@@ -102,8 +96,8 @@
     <div class="faq-list">
       <details><summary>Will I be charged?</summary><p>Checkout is simulated. Your demo purchase and order are saved locally.</p></details>
       <details><summary>What details should I use?</summary><p>Use a made-up name, an address ending in <code>example.test</code>, and a demo-only password. Choose answers for a fictional member.</p></details>
-      <details><summary>Can I book a real lab visit?</summary><p>{{ plan.draw_center }} is a fictional partner. The demo uses simulated appointments and synthetic reports.</p></details>
-      <details><summary>Is the price recurring?</summary><p>{{ plan.price }} is a one-time demo price for the Baseline Panel.</p></details>
+      <details><summary>Can I book a real lab visit?</summary><p>The demo uses fictional draw centers, simulated appointments, and synthetic reports.</p></details>
+      <details><summary>How much does the plan cost?</summary><p>The demo shows {{ plan.price }} per year for the {{ plan.name }}, including {{ plan.visits_per_year }} draw center visits. Checkout is simulated.</p></details>
     </div>
   </section>
 </main>

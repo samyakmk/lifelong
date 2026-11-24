@@ -1,13 +1,13 @@
 from dataclasses import dataclass
+from datetime import time
 
 
 @dataclass(frozen=True)
 class Plan:
     code: str = "baseline-panel"
-    name: str = "Baseline Panel"
+    name: str = "Lifelong Panel"
     amount_cents: int = 14900
-    draw_center_code: str = "alder"
-    draw_center: str = "Alder Draw Center"
+    visits_per_year: int = 2
 
     @property
     def price(self):
@@ -15,7 +15,22 @@ class Plan:
 
 
 PLAN = Plan()
-DRAW_ADDRESS = "184 Alder Way, Oakland, CA (demo)"
+
+
+@dataclass(frozen=True)
+class DrawCenter:
+    name: str
+    area: str
+    distance: str
+    slot_times: tuple[time, ...]
+
+
+DEFAULT_DRAW_CENTER_CODE = "alder"
+DRAW_CENTERS = {
+    "alder": DrawCenter("Alder Draw Center", "Alder Quarter", "3.2 mi", (time(9), time(10, 30), time(14))),
+    "juniper": DrawCenter("Juniper Draw Center", "Juniper Commons", "5.6 mi", (time(8, 30), time(11), time(15))),
+    "harbor": DrawCenter("Harbor Draw Center", "Harbor Row", "8.4 mi", (time(9, 30), time(13), time(15, 30))),
+}
 DRAW_TIMEZONE = "America/Los_Angeles"
 DRAW_PREP = "Bring your appointment confirmation and follow the draw center’s visit instructions."
 CONSENT_VERSION = "demo-v1"
@@ -25,7 +40,7 @@ CONSENT_TEXT = (
 )
 INTAKE_QUESTIONS = {
     "goal": (
-        "What brings you to Baseline?",
+        "What brings you to Lifelong?",
         {
             "establish_baseline": "Establish a first baseline",
             "track_changes": "Track changes over time",
@@ -35,10 +50,6 @@ INTAKE_QUESTIONS = {
     "prior_testing": (
         "Have you done routine bloodwork in the past year?",
         {"yes": "Yes", "no": "No", "unsure": "Not sure"},
-    ),
-    "draw_time": (
-        "When would a draw usually work best?",
-        {"morning": "Morning", "afternoon": "Afternoon", "flexible": "Either works"},
     ),
 }
 

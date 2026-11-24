@@ -57,7 +57,7 @@ export function Chat({ active, onOpen }: { active: boolean; onOpen: (id: number)
                 {error && <ErrorNote text={error} onRetry={() => void ask(asked)} />}
                 {answer && (
                     <Panel>
-                        <View style={styles.row}><Icon name="text.alignleft" /><Text accessibilityRole="header" style={styles.sectionTitle}>Baseline reply</Text></View>
+                        <View style={styles.row}><Icon name="text.alignleft" /><Text accessibilityRole="header" style={styles.sectionTitle}>Lifelong reply</Text></View>
                         <Text accessibilityLiveRegion="polite" style={local.answer}>{answer.answer}</Text>
                         {answer.sources.length > 0 && (
                             <>

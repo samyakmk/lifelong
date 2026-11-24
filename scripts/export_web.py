@@ -2,7 +2,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPORT = ROOT / "dist" / "baseline-web.zip"
+EXPORT = ROOT / "dist" / "lifelong-web.zip"
 ROOT_FILES = (".gitignore", "package.json", "requirements.txt", "README.md")
 SOURCE_DIRS = ("baseline", "docs", "scripts", "tests")
 SOURCE_TYPES = {".py", ".sql", ".html", ".css", ".js", ".mjs", ".png", ".md", ".json"}

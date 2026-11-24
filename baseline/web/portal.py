@@ -3,11 +3,13 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, abort, g, redirect, render_template, request, url_for
 
+from ..catalog import DEFAULT_DRAW_CENTER_CODE, DRAW_CENTERS
 from ..chat import MAX_QUESTION_LENGTH, SUGGESTIONS, answer_question, valid_question
 from ..db import get_db
 from ..fulfillment import WorkflowError, available_slots, book_slot
-from ..orders import member_dashboard
+from ..orders import demo_collection_wait_ms, latest_member_order, member_dashboard
 from ..results import insights, published_reports, trends
+from .live import render_live_page
 
 portal = Blueprint("portal", __name__, url_prefix="/member")
 RESULT_TABS = {"report": "Report", "trends": "Trends", "insights": "Insights", "chat": "Chat"}
@@ -46,6 +48,13 @@ def slot_days(availability):
 def book():
     db = get_db()
     member_id = g.member["id"]
+    center_code = request.args.get("center")
+    selected_day = request.args.get("day")
+    if center_code is None and selected_day:
+        center_code = DEFAULT_DRAW_CENTER_CODE
+    if center_code is not None and center_code not in DRAW_CENTERS:
+        abort(404)
+
     error, status = None, 200
     if request.method == "POST":
         order_id = request.form.get("order_id", type=int)
@@ -54,7 +63,7 @@ def book():
             error, status = "Choose an available time to book your draw.", 400
         else:
             try:
-                book_slot(db, member_id, order_id, slot_id)
+                book_slot(db, member_id, order_id, slot_id, center_code=center_code)
             except WorkflowError as failure:
                 if failure.status == 404:
                     abort(404)
@@ -66,24 +75,31 @@ def book():
     with db:
         db.execute("BEGIN")
         dashboard = member_dashboard(db, g.member)
-        availability = available_slots(db, member_id)
-    days = slot_days(availability)
-    selected_day = request.args.get("day")
+        availability = available_slots(db, member_id, center_code=center_code) if center_code else None
+    days = slot_days(availability) if availability else {}
     if selected_day not in days:
         selected_day = next(iter(days), None)
-    return render_template(
-        "portal/book.html", **dashboard, center=availability["draw_center"],
+    state = (dashboard["order"], dashboard["appointment"], availability)
+    return render_live_page(
+        "portal/book.html", state, **dashboard, centers=DRAW_CENTERS,
+        center=availability["draw_center"] if availability else None, center_code=center_code,
         days=days, selected_day=selected_day, error=error,
     ), status
 
 
 @portal.route("/results", methods=["GET", "POST"])
 def results():
-    reports = published_reports(get_db(), g.member["id"])
+    db = get_db()
+    member_id = g.member["id"]
+    with db:
+        db.execute("BEGIN")
+        order = latest_member_order(db, member_id)
+        reports = published_reports(db, member_id)
+    wait = demo_collection_wait_ms(order)
     tab = request.args.get("view", "report")
     if tab not in RESULT_TABS:
         tab = "report"
-    context = {"tab": tab, "tabs": RESULT_TABS, "reports": reports}
+    context = {"tab": tab, "tabs": RESULT_TABS, "reports": reports, "demo_collection_wait_ms": wait}
     status = 200
 
     if request.method == "POST" or tab == "chat":
@@ -120,4 +136,6 @@ def results():
     elif tab == "insights":
         context["insights"] = insights(reports)
 
-    return render_template("portal/results.html", **context), status
+    if context["tab"] == "chat":
+        return render_template("portal/results.html", **context), status
+    return render_live_page("portal/results.html", reports, **context), status

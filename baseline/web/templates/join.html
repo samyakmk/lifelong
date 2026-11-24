@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Get started · Baseline Lab Demo{% endblock %}
+{% block title %}Get started · Lifelong{% endblock %}
 {% block navigation %}{% endblock %}
 {% block header_actions %}<a class="header-sign-in" href="{{ url_for('web.member') }}">Sign in</a>{% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='join.js') }}" defer></script>{% endblock %}
@@ -33,8 +33,8 @@
         <input id="name" name="name" autocomplete="name" placeholder="Avery Quinn" value="{{ values.get('name', '') }}" maxlength="100" required {{ error_state('name') }}>
         {{ field_error('name') }}
         <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required {% if 'password' in errors %}{{ error_state('password') }}{% else %}aria-describedby="password-hint"{% endif %}>
-        <p id="password-hint" class="fine-print">At least 10 characters. Choose a demo-only password.</p>
+        <input id="password" name="password" type="password" autocomplete="new-password" maxlength="128" required {% if 'password' in errors %}{{ error_state('password') }}{% else %}aria-describedby="password-hint"{% endif %}>
+        <p id="password-hint" class="fine-print">Choose a demo-only password.</p>
         {{ field_error('password') }}
       </section>
       <section class="join-step" data-join-step aria-labelledby="intake-heading">
@@ -57,10 +57,10 @@
       </section>
       <section class="join-step" data-join-step aria-labelledby="checkout-heading">
         <h2 id="checkout-heading" tabindex="-1">Simulated checkout</h2>
-        <p class="section-intro">Place a demo order to see what happens next. No money changes hands.</p>
+        <p class="section-intro">Place your demo order to unlock booking right away. No money changes hands.</p>
         <div class="checkout-summary">
-          <div><strong>{{ plan.name }}</strong><small>One blood draw at {{ plan.draw_center }}</small></div>
-          <strong>{{ plan.price }}</strong>
+          <div><strong>{{ plan.name }}</strong><small>{{ plan.visits_per_year }} draw center visits per year</small></div>
+          <strong>{{ plan.price }} per year</strong>
         </div>
         <label class="consent-choice">
           <input type="checkbox" name="consent" value="yes" required {% if values.get('consent') == 'yes' %}checked{% endif %} {{ error_state('consent') }}>
@@ -79,13 +79,13 @@
   <aside class="onboarding-aside" aria-label="Plan summary">
     <p class="eyebrow"><span class="signal-dot"></span> YOUR PLAN</p>
     <h2>{{ plan.name }}</h2>
-    <p class="aside-price">{{ plan.price }} <small>one time</small></p>
+    <p class="aside-price">{{ plan.price }} <small>per year</small></p>
     <ul class="checklist">
-      <li>Five lab test categories</li>
-      <li>One draw at {{ plan.draw_center }}</li>
+      <li>Sample biomarker report</li>
+      <li>{{ plan.visits_per_year }} draw center visits per year</li>
       <li>Order status in your member account</li>
     </ul>
-    <p class="aside-note">Simulated checkout · {{ plan.draw_center }} is fictional</p>
+    <p class="aside-note">Simulated checkout · Fictional draw centers</p>
   </aside>
 </main>
 {% endblock %}
