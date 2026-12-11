@@ -86,6 +86,14 @@ npm --prefix mobile ci
 npm --prefix mobile run typecheck
 ```
 
-Tests cover lab validation, replay, rollback, draft isolation, publication, booking, and authentication. Install `requirements-cloud.txt` to include the hosted route tests. For concurrent PostgreSQL import and read timings, run `.venv/bin/python -m scripts.benchmark_lab` with a PostgreSQL test connection configured as in the [deployment guide](docs/google-cloud.md). The benchmark uses a disposable schema with synthetic data.
+Tests cover lab validation, replay, rollback, draft isolation, publication, booking, and authentication. Install `requirements-cloud.txt` to include the hosted route tests.
+
+## PostgreSQL capacity check
+
+The demo Cloud SQL run used six workers and an isolated synthetic schema. It completed 24 imports and 24 concurrent reads of 1,000-measurement panels. The 95th percentile was 1.95 seconds for import and 0.85 seconds for reading a published report. Timings include connection and proxy latency. Browser traffic, authentication, and Cloud Run cold starts were outside this benchmark.
+
+At 100,000 members with two 1,000-measurement panels each per year, plan for 200 million measurement rows annually. If 1% of members receive a panel in the same 15-minute window, the intake rate is about 1.1 panels per second before retries. Validate the peak import rate, member reads, storage growth, and database connection budget together before committing to a capacity target. Use the [deployment guide](docs/google-cloud.md#upgrade-an-existing-demo) for readiness and monitoring.
+
+Run `.venv/bin/python -m scripts.benchmark_lab` with a PostgreSQL test connection configured as in the [deployment guide](docs/google-cloud.md#initialize-cloud-sql). The benchmark creates and removes a disposable schema.
 
 [Member JSON API](docs/member-api.md) · [iOS simulator](mobile/README.md)

@@ -33,7 +33,7 @@ The API URL is public configuration baked into the bundle. Restart Metro with th
 
 ## Rehearse on the simulator
 
-- Sign in as **Casey Harper** using the [prepared account credentials](../README.md). Leave the member signed in before the interview.
+- Sign in as **Casey Harper** using the [prepared account credentials](../docs/member-api.md#ask-about-the-prepared-members-ldl-change). Leave the member signed in before the interview.
 - Open **Results**. The latest report opens first. Use **Choose draw** for the baseline report and **Trends** to select a biomarker. The default LDL trend shows 142 mg/dL on April 10, 2025 and 104 mg/dL on October 16, 2025.
 - Open **Insights** to see the comparisons computed by Flask. In **Chat**, tap “What changed in my LDL cholesterol since my first test?” or type it. The answer should give the 38 mg/dL decrease and link both source draws.
 - Rehearse booking with a separate synthetic member. Tap **Register** on the sign-in screen, complete intake and demo consent, then tap **Create account**. Home opens with **Book a draw**. Select a slot and confirm. Register the received synthetic kit, import a report, and publish it in the staff portal. Refresh Home and select **Open Results** to view the report.
