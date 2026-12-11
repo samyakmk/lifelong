@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .catalog import CONSENT_TEXT, CONSENT_VERSION, DEFAULT_DRAW_CENTER_CODE, INTAKE_QUESTIONS, PLAN
+from .db import transaction
 from .schedule import timestamp
 
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -32,9 +33,9 @@ def validate_signup(fields):
     password = fields.get("password", "")
     errors = {}
 
-    if len(email) > 254 or not EMAIL.fullmatch(email):
+    if len(email) > 254 or "\x00" in email or not EMAIL.fullmatch(email):
         errors["email"] = "Enter a valid demo email address."
-    if not 1 <= len(name) <= 100:
+    if not 1 <= len(name) <= 100 or "\x00" in name:
         errors["name"] = "Enter a name of up to 100 characters."
     if not 1 <= len(password) <= 128:
         errors["password"] = "Enter a password of up to 128 characters."
@@ -49,7 +50,7 @@ def validate_signup(fields):
 
 
 def authenticate_member(db, email, password):
-    if not 1 <= len(password) <= 128:
+    if "\x00" in email or not 1 <= len(password) <= 128:
         return None
     member = db.execute(
         "SELECT id, password_hash FROM members WHERE email = ?", (normalize_email(email),)
@@ -61,9 +62,8 @@ def authenticate_member(db, email, password):
 
 def create_member(db, signup, checkout_key):
     password_hash = generate_password_hash(signup.password)
-    with db:
-        # Serialize the retry lookup and all five writes, including concurrent POSTs.
-        db.execute("BEGIN IMMEDIATE")
+    # Serialize the retry lookup and all five writes, including concurrent POSTs.
+    with transaction(db, write=True):
         prior = db.execute(
             """SELECT m.id, m.email, m.password_hash
                FROM purchases p JOIN members m ON m.id = p.member_id
@@ -80,9 +80,9 @@ def create_member(db, signup, checkout_key):
             raise EmailInUse
 
         member_id = db.execute(
-            "INSERT INTO members (name, email, password_hash) VALUES (?, ?, ?)",
+            "INSERT INTO members (name, email, password_hash) VALUES (?, ?, ?) RETURNING id",
             (signup.name, signup.email, password_hash),
-        ).lastrowid
+        ).fetchone()["id"]
         db.execute(
             """INSERT INTO intakes (member_id, goal, prior_testing, draw_time)
                VALUES (?, ?, ?, '')""",
@@ -94,9 +94,9 @@ def create_member(db, signup, checkout_key):
         )
         purchase_id = db.execute(
             """INSERT INTO purchases (member_id, checkout_key, plan_code, amount_cents)
-               VALUES (?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?) RETURNING id""",
             (member_id, checkout_key, PLAN.code, PLAN.amount_cents),
-        ).lastrowid
+        ).fetchone()["id"]
         db.execute(
             """INSERT INTO orders (member_id, purchase_id, kind, draw_center_id, status, approved_at)
                VALUES (?, ?, 'baseline', (SELECT id FROM draw_centers WHERE code = ?), 'approved', ?)""",

@@ -1,103 +1,91 @@
 # Lifelong
 
-A local interview demo for preventive lab testing. The public website, staff portal, web member portal, and Expo iOS app use one Flask backend and SQLite database.
+Lifelong is a synthetic lab-results demo. Staff register a received kit, import a validated JSON panel as a draft, and explicitly publish it to the member who owns the order. The member website and iOS app read the same published report.
 
-## Setup and run
+The app uses Flask and SQLite locally. On Google Cloud, separate staff and member services run on Cloud Run and share Cloud SQL for PostgreSQL. The hosted staff and member database roles have separate grants. [Deployment and database setup](docs/google-cloud.md)
 
-Run from the repository root with Python 3.12 and Node.js with npm.
+## Run the demo
+
+From the repository root, set up Python 3.12 and start the web app:
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m baseline
+```
+
+Local data lives under `instance/`. To start with an isolated database, use `.venv/bin/python -m baseline --fresh`.
+
+### Configure local staff sign-in
+
+Create a Google OAuth web application with the exact redirect URI `http://localhost:5050/staff/google/callback`. Add the account you intend to use as a test user if the Google consent screen is in testing mode. Set these values in the environment or an ignored `.env` file in the repository root, then restart Flask. [Google OAuth setup](docs/google-cloud.md#configure-staff-google-sign-in)
+
+```dotenv
+LIFELONG_STAFF_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+LIFELONG_STAFF_GOOGLE_CLIENT_SECRET=your-local-client-secret
+LIFELONG_STAFF_GOOGLE_EMAIL=your-authorized-google-email
+```
+
+### Import and publish a 1,000-measurement panel
+
+Generate a disposable upload file outside the repository:
+
+```sh
+mkdir -p ../helios-demo-reports
+.venv/bin/python -m baseline.demo_reports ../helios-demo-reports/panel-1000.json \
+  --kit DEMO-KIT-001 --report-id DEMO-REPORT-001
+```
+
+1. Open `http://127.0.0.1:5050/join` and create a member using a fictional name and an `example.test` email. Confirm the simulated order.
+2. Open `http://localhost:5050/staff`, sign in with the authorized Google account, and open that member’s case. Enter `DEMO-KIT-001` and select **Register received kit**. A booked order can use the same import flow.
+3. Upload `panel-1000.json` and select **Import draft**. Confirm the draft shows 1,000 measurements. Open member **Results** in the first tab and confirm it still shows **Reports pending**.
+4. Upload the same file through **Verify replay**. The case still has one draft and one import event. A report for a different kit or a conflicting version is rejected.
+5. Select **Publish to member** and open **Activity log** to see who received, imported, and published the report. Refresh member **Results** to see the measurements.
+
+For another walkthrough against the same database, use a new synthetic member and generate a panel with new kit and lab report IDs. For a prepared trends and chat walkthrough, run `npm run demo:seed` before starting the local server. [Prepared member and API walkthrough](docs/member-api.md#ask-about-the-prepared-members-ldl-change) · [iOS simulator](mobile/README.md)
+
+## Lab report format
+
+Uploads accept UTF-8 JSON up to 384 KiB with 1–1,000 measurements. Use version 1, set `synthetic` to `true`, and use unique `DEMO-` IDs. Match the `kit_id` to the kit registered on the selected order. Measurement codes must be unique in a report, values and bounds must be finite, and either reference bound may be `null`.
+
+```json
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "kit_id": "DEMO-KIT-001",
+  "lab_report_id": "DEMO-REPORT-001",
+  "measurements": [
+    {
+      "code": "ldl",
+      "name": "LDL cholesterol",
+      "group": "Lipids",
+      "value": 104,
+      "unit": "mg/dL",
+      "reference_low": null,
+      "reference_high": 130
+    }
+  ]
+}
+```
+
+## Data flow and access controls
+
+- **Match the specimen.** Staff register a unique kit to one order. A member can book a draw, or staff can register a received at-home kit on an approved order. The selected case, order, and registered kit must agree before import.
+- **Keep writes consistent.** On PostgreSQL, lab mutations lock the target order so unrelated orders can progress concurrently. A transaction records the normalized measurements, source report ID, payload digest, order transition, and activity event together. A replay of the same report ID and normalized payload is safe. Conflicting content or reuse of that report ID for another order is rejected.
+- **Require explicit release.** Publication updates the report, order, and activity log in one transaction. Member web and API lookups use the authenticated member’s ID and require publication. Staff sign in with a configured verified Google account, and staff write forms require CSRF tokens.
+- **Limit data handling.** Use fictional members and generated measurements only. The import stores normalized fields and a digest without archiving the uploaded file. The activity log records workflow mutations. Chat uses local report lookup for members with a published lab import. Prepared synthetic fixtures can use the optional model integration.
+
+Handling real protected health information would require a HIPAA applicability and risk assessment, appropriate business associate agreements, and operating controls for access review, monitoring, retention, and incident response. [HHS cloud computing guidance](https://www.hhs.gov/hipaa/for-professionals/special-topics/health-information-technology/cloud-computing/index.html)
+
+## Checks
+
+```sh
+.venv/bin/python -m unittest discover -s tests -v
+npm run build:web
 npm --prefix mobile ci
-npm run demo:seed
-npm start
-```
-
-The default server uses `http://127.0.0.1:5050` and stores its database under `instance/`. Staff and upcoming weekday draw slots are initialized at startup. The seed creates Casey Harper’s published draws on April 10 and October 16, 2025. Repeating the seed preserves her existing case.
-
-| Demo account | Email | Password |
-| --- | --- | --- |
-| Staff | `staff@example.test` | `staff` |
-| Casey Harper | `casey.harper@example.test` | `BaselineCaseyDemo-27!` |
-
-### Browser
-
-Open these Chrome tabs in order. Using `localhost` for Casey keeps her cookie separate from the public signup and staff tabs on `127.0.0.1`. Both hostnames reach the same database.
-
-```sh
-open -a "Google Chrome" \
-  http://127.0.0.1:5050/ \
-  http://127.0.0.1:5050/staff \
-  http://localhost:5050/member
-```
-
-Sign into staff and leave its queue open. Sign in as Casey on the third tab and open Results. Leave the first tab at the public offer with its member account signed out.
-
-Staff sign-in and the queue share [the `/staff` page](http://127.0.0.1:5050/staff). Use the port your local server prints at startup.
-
-### iOS Simulator
-
-Boot the iPhone simulator if needed, and start Metro in a separate terminal:
-
-```sh
-xcrun simctl list devices available
-xcrun simctl boot 'iPhone 17 Pro'
-xcrun simctl bootstatus 'iPhone 17 Pro' -b
-npm run ios
-```
-
-If the device is already booted, skip the boot command. Sign in as Casey and open Results before the interview. The member session lasts 24 hours and is stored in SecureStore. For a server started on port 5055, launch Metro with `EXPO_PUBLIC_LIFELONG_API_URL=http://127.0.0.1:5055/api/v1 npm run ios` and use port 5055 in the browser URLs too. [Simulator details and screenshots](mobile/README.md)
-
-### Reset for another rehearsal
-
-Stop your current Flask process, then create and seed a separate database:
-
-```sh
-mkdir -p instance
-export LIFELONG_INSTANCE_DIR="$(mktemp -d "$PWD/instance/demo-XXXXXX")"
-npm run demo:seed
-npm start
-```
-
-The server prints the database path. Set `LIFELONG_INSTANCE_DIR` to the directory containing that database to reopen it later. To keep another loopback instance running, use `npm start -- --port 5055` for the fresh one. Sign in again on each prepared surface after switching databases.
-
-## Four-scene interview checklist
-
-1. **Public website.** Show the $149-per-year Lifelong Panel with two draw center visits. Use a new synthetic email, complete intake, and place the simulated order.
-2. **Staff portal.** Watch the new signup appear in the queue at **Ready to book**. Open Casey’s case and show the baseline and follow-up orders, appointments, collection dates, and published reports.
-3. **Web member portal.** Switch to Casey’s prepared Results tab. Open Trends and show LDL at **142 mg/dL on April 10, 2025** and **104 mg/dL on October 16, 2025**. Read the LDL insight, then ask **“What changed in my LDL cholesterol since my first test?”** in Chat. Point to the two report sources for the **38 mg/dL decrease**.
-4. **iOS Simulator.** Switch to Casey’s prepared iOS Results. Show the published report, the same trend and insight, and the answer with the same source values and dates.
-
-Finish each scene before switching surfaces. Run the fulfillment walkthrough separately so the interview can use Casey’s finished reports.
-
-## Verification walkthroughs
-
-1. **Browser fulfillment.** Create a fresh member in public signup and use **Book a draw** on the member Home screen immediately after checkout. Try ZIP code `00001`, choose a sample center, and book an available time. After 15 seconds, the demo completes the draw, publishes a sample report, and returns to Home. Select **Open Results** to view the report. You can also open Results during the wait and watch the report appear there.
-2. **Cross-surface parity.** Sign in as Casey on web and iOS and compare her report, LDL trend, insight, and Chat response against the dates and values above. Create a separate synthetic member and leave that member’s web Home and staff case open. Book in iOS and watch both web pages update with the same appointment and published report status.
-
-## What is simulated
-
-The Lifelong Panel shows a fictional annual offer of $149 with two draw center visits. Checkout records a simulated purchase and opens booking for the baseline order. The web picker offers local demo slots at Alder, Juniper, and Harbor. ZIP searches stay in the browser and display sample distances. The demo simulates collection and publishes a sample report 15 seconds after booking. Staff can follow progress in the read-only queue and case pages. The sample fixtures and prepared reports contain synthetic measurements and reference ranges. Guided Chat answers from that member’s published measurements in SQLite.
-
-The seven web pages are `/`, `/join`, `/staff`, `/staff/members/<id>`, `/member`, `/member/book`, and `/member/results`. The iOS screens are Sign in, Register, Home, Book a draw, and Results.
-
-## Checks and exports
-
-```sh
-npm test
 npm --prefix mobile run typecheck
-npm run build
-npm run build:ios
 ```
 
-The tests cover signup, booking, publication, CSRF, member ownership, token expiry, and report parity. The default website build packages Flask and the synthetic fixtures in `dist/lifelong-web.zip`. The iOS build exports the JavaScript bundle and assets to `dist/ios`.
+Tests cover lab validation, replay, rollback, draft isolation, publication, booking, and authentication. Install `requirements-cloud.txt` to include the hosted route tests. For concurrent PostgreSQL import and read timings, run `.venv/bin/python -m scripts.benchmark_lab` with a PostgreSQL test connection configured as in the [deployment guide](docs/google-cloud.md). The benchmark uses a disposable schema with synthetic data.
 
-## Schema and service handoff
-
-- `members`, `intakes`, `consents`, `purchases`, and the baseline order are written together during signup. Each member can have one baseline and multiple follow-up orders. Separate `staff_users` records authorize staff sessions. `member_tokens` stores hashes of expiring, revocable API bearer tokens.
-- Signup creates a baseline order at `approved` (**Ready to book**). Orders then proceed through `booked` → `collected` → `results_imported` → `published`. Startup advances older orders from `awaiting_review` to `approved` and preserves existing intake answers. SQLite rejects skipped or reversed status updates. The fulfillment service writes each stage’s appointment, collection timestamp, report draft, or publication timestamp in the same transaction as the status change.
-- `draw_slots` holds draw-center availability. `appointments` reserves one slot per order and one order per slot. `reports` holds one report per order. `report_measurements` stores values, units, and reference ranges. Startup migrates phase 1 databases in place.
-- The web member portal and iOS API use the same dashboard, slot and booking services, published reports, trend and insight calculations, and guided chat. Drafts are visible to staff until publication.
-
-[Member API reference](docs/member-api.md) · [Public funnel research](docs/signup-research.md)
+[Member JSON API](docs/member-api.md) · [iOS simulator](mobile/README.md)

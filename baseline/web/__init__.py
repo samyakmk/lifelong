@@ -7,7 +7,6 @@ from flask import (
 from ..accounts import EmailInUse, authenticate_member, create_member, validate_signup
 from ..catalog import CONSENT_TEXT, INTAKE_QUESTIONS, PLAN, TEST_GROUPS
 from ..db import get_db
-from ..fulfillment import publish_due_demo_reports
 from ..orders import ORDER_STEPS, member_dashboard
 from .live import render_live_page
 from .portal import portal
@@ -32,17 +31,18 @@ def prepare_request():
         ).fetchone()
         if g.member is None:
             change_identity("member_id")
-        elif request.endpoint == "web.member" or request.blueprint == "web.portal":
-            publish_due_demo_reports(get_db(), g.member["id"])
     else:
         g.member = None
 
 
 @web.after_app_request
 def set_headers(response):
+    form_action = "'self'"
+    if request.blueprint == "staff" and not g.get("staff"):
+        form_action += " https://accounts.google.com"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; object-src 'none'; base-uri 'none'; "
-        "frame-ancestors 'none'; form-action 'self'"
+        f"frame-ancestors 'none'; form-action {form_action}"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"

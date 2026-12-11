@@ -3,6 +3,7 @@
 {% block navigation %}
   <nav class="portal-nav" aria-label="Member">
     <a href="{{ url_for('web.member') }}" {% if request.endpoint == 'web.member' %}aria-current="page"{% endif %}>Home</a>
+    <a href="{{ url_for('web.portal.tests') }}"{% if request.endpoint == 'web.portal.tests' %} aria-current="page"{% endif %}>Draws</a>
     <a href="{{ url_for('web.portal.results') }}" {% if request.endpoint == 'web.portal.results' %}aria-current="page"{% endif %}>Results</a>
   </nav>
 {% endblock %}

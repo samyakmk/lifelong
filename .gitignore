@@ -1,5 +1,10 @@
 .env
 .env.*
+client_secret*.json
+*.pem
+*.key
+*.sqlite*
+*.db
 .venv/
 __pycache__/
 *.py[cod]

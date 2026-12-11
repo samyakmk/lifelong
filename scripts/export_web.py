@@ -3,7 +3,10 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
 EXPORT = ROOT / "dist" / "lifelong-web.zip"
-ROOT_FILES = (".gitignore", "package.json", "requirements.txt", "README.md")
+ROOT_FILES = (
+    ".dockerignore", ".gcloudignore", ".gitignore", "Dockerfile", "package.json",
+    "requirements.txt", "requirements-cloud.txt", "README.md",
+)
 SOURCE_DIRS = ("baseline", "docs", "scripts", "tests")
 SOURCE_TYPES = {".py", ".sql", ".html", ".css", ".js", ".mjs", ".png", ".md", ".json"}
 

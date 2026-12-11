@@ -19,11 +19,14 @@
 .portal-stack { display: grid; gap: 13px; align-content: start; min-width: 0; }
 .portal-home .member-next { min-height: 220px; }
 .member-next .button { margin-top: 19px; }
+.member-next-actions { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; margin-top: 19px; }
+.member-next-actions .button { margin-top: 0; }
 .visit-details { margin: 13px 0 0; }
 .visit-details div + div { margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line); }
 .visit-details dt { color: var(--muted); font-size: .78rem; font-weight: 650; }
 .visit-details dd { margin: 2px 0 0; font-size: .95rem; font-weight: 650; }
 .visit-details small { display: block; margin-top: 2px; color: var(--muted); font-size: .84rem; font-weight: 500; }
+.visit-details + .text-link { margin-top: 14px; }
 .portal-muted { color: var(--muted); }
 .portal-book-grid, .report-layout, .trend-layout, .chat-layout {
     display: grid;
@@ -195,7 +198,7 @@
     color: var(--card);
     overflow-wrap: anywhere;
 }
-.chat-reply p { margin: 11px 0; }
+.chat-reply p { margin: 11px 0; white-space: pre-line; }
 .chat-reply h3 { margin-top: 17px; }
 .chat-compose { display: grid; gap: 8px; }
 .chat-compose label { font-size: 1rem; font-weight: 700; }

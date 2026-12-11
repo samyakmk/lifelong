@@ -57,12 +57,21 @@ export function Chat({ active, onOpen }: { active: boolean; onOpen: (id: number)
                 {error && <ErrorNote text={error} onRetry={() => void ask(asked)} />}
                 {answer && (
                     <Panel>
-                        <View style={styles.row}><Icon name="text.alignleft" /><Text accessibilityRole="header" style={styles.sectionTitle}>Lifelong reply</Text></View>
+                        <View style={styles.row}>
+                            <Icon name="text.alignleft" />
+                            <Text accessibilityRole="header" style={styles.sectionTitle}>
+                                {answer.mode === "report_lookup" ? "Report lookup" : "Lifelong reply"}
+                            </Text>
+                        </View>
                         <Text accessibilityLiveRegion="polite" style={local.answer}>{answer.answer}</Text>
                         {answer.sources.length > 0 && (
                             <>
                                 <Text accessibilityRole="header" style={styles.overline}>Sources</Text>
-                                <Sources points={answer.sources} onOpen={onOpen} showMarker={answer.kind === "outside_range"} />
+                                <Sources
+                                    points={answer.sources}
+                                    onOpen={onOpen}
+                                    showMarker={answer.mode === "ai" || answer.kind === "outside_range"}
+                                />
                             </>
                         )}
                     </Panel>

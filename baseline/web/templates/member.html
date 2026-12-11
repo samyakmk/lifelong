@@ -1,5 +1,5 @@
 {% extends "portal/base.html" %}
-{% from "portal/_appointment.html" import visit_details %}
+{% from "portal/_appointment.html" import book_another_draw, visit_details with context %}
 {% block title %}Member home · Lifelong{% endblock %}
 {% block main %}
 <main id="main" class="wrap member-page">
@@ -12,9 +12,12 @@
         <h2 id="member-next">{{ next_step.title }}</h2>
         <p>{{ next_step.detail }}</p>
         {% if order.status == 'approved' %}
-          <a class="button button-lime" href="{{ url_for('web.portal.book') }}">Book a draw <span aria-hidden="true">→</span></a>
+          <a class="button button-lime" href="{{ url_for('web.portal.tests') }}">Book a draw <span aria-hidden="true">→</span></a>
         {% elif order.status == 'published' %}
-          <a class="button button-lime" href="{{ url_for('web.portal.results') }}">Open Results <span aria-hidden="true">→</span></a>
+          <div class="member-next-actions">
+            {{ book_another_draw(order.id) }}
+            <a class="text-link text-link-light" href="{{ url_for('web.portal.results') }}">Open Results <span aria-hidden="true">→</span></a>
+          </div>
         {% endif %}
       </section>
 

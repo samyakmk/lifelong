@@ -12,7 +12,10 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="button button-outline button-small" type="submit">Sign out</button>
     </form>
-  {% else %}
+  {% elif config.DEPLOYMENT == 'local' %}
     <a class="header-sign-in" href="{{ url_for('web.member') }}">Member sign-in</a>
   {% endif %}
+{% endblock %}
+{% block footer_navigation %}
+  {% if config.DEPLOYMENT == 'local' %}{{ super() }}{% endif %}
 {% endblock %}

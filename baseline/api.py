@@ -3,15 +3,15 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from .accounts import EmailInUse, authenticate_member, create_member, validate_signup
 from .catalog import CONSENT_TEXT, INTAKE_QUESTIONS, PLAN
 from .chat import MAX_QUESTION_LENGTH, SUGGESTIONS, answer_question, valid_question
-from .db import get_db
-from .fulfillment import WorkflowError, available_slots, book_slot, publish_due_demo_reports
-from .orders import demo_collection_wait_ms, latest_member_order, member_dashboard
-from .results import insights, published_reports, trends
+from .db import close_db, get_db, refresh_cloud_slots, transaction
+from .fulfillment import WorkflowError, available_slots, book_slot
+from .orders import member_dashboard
+from .results import has_published_lab_import, insights, published_reports, trends
 from .schedule import timestamp
 
 api = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -45,8 +45,6 @@ def authorize():
             (g.token_digest, timestamp()),
         ).fetchone()
         if g.api_member is not None:
-            if request.endpoint != "api.sign_out":
-                publish_due_demo_reports(get_db(), g.api_member["id"])
             return None
     response, status = api_error("unauthorized", "A valid member bearer token is required.", 401)
     response.headers["WWW-Authenticate"] = "Bearer"
@@ -66,7 +64,7 @@ def body_too_large(_error):
 def issue_session(db, member_id):
     token = secrets.token_urlsafe(32)
     expires_at = timestamp(datetime.now(UTC) + TOKEN_LIFETIME)
-    with db:
+    with transaction(db, write=True):
         db.execute(
             "INSERT INTO member_tokens (token_digest, member_id, expires_at) VALUES (?, ?, ?)",
             (token_digest(token), member_id, expires_at),
@@ -132,7 +130,7 @@ def register():
 @api.post("/auth/sign-out")
 def sign_out():
     db = get_db()
-    with db:
+    with transaction(db, write=True):
         db.execute(
             "UPDATE member_tokens SET revoked_at = ? WHERE token_digest = ?",
             (timestamp(), g.token_digest),
@@ -142,7 +140,7 @@ def sign_out():
 
 @api.get("/member")
 def dashboard():
-    return jsonify(member_dashboard(get_db(), g.api_member))
+    return jsonify(**member_dashboard(get_db(), g.api_member), demo_collection_wait_ms=None)
 
 
 @api.get("/member/slots")
@@ -153,7 +151,9 @@ def slots():
         if not raw.isascii() or not raw.isdecimal() or len(raw) > 19 or not valid_id(int(raw)):
             return api_error("invalid_request", "Use a positive integer order_id.", 400)
         order_id = int(raw)
-    return jsonify(available_slots(get_db(), g.api_member["id"], order_id))
+    db = get_db()
+    refresh_cloud_slots(db)
+    return jsonify(available_slots(db, g.api_member["id"], order_id))
 
 
 @api.post("/member/book")
@@ -167,10 +167,7 @@ def book():
 
 @api.get("/member/reports")
 def reports():
-    db = get_db()
-    member_id = g.api_member["id"]
-    wait = demo_collection_wait_ms(latest_member_order(db, member_id))
-    return jsonify(reports=published_reports(db, member_id), demo_collection_wait_ms=wait)
+    return jsonify(reports=published_reports(get_db(), g.api_member["id"]), demo_collection_wait_ms=None)
 
 
 @api.get("/member/reports/<int:report_id>")
@@ -202,4 +199,13 @@ def chat():
     question = fields.get("question") if isinstance(fields, dict) else None
     if not valid_question(question):
         return api_error("invalid_request", f"Enter a question of up to {MAX_QUESTION_LENGTH} characters.", 400)
-    return jsonify(answer_question(published_reports(get_db(), g.api_member["id"]), question))
+    db = get_db()
+    member_id = g.api_member["id"]
+    with transaction(db):
+        reports = published_reports(db, member_id)
+        use_model = not has_published_lab_import(db, member_id)
+    close_db()
+    return jsonify(answer_question(
+        reports, question.strip(), api_key=current_app.config["CHATGPT_API_KEY"] if use_model else None,
+        model=current_app.config["CHAT_MODEL"],
+    ))

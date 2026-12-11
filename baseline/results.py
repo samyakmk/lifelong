@@ -20,7 +20,7 @@ def reference_flag(value, low, high):
 
 def load_reports(db, where, parameters):
     rows = db.execute(
-        REPORT_SELECT + where + " ORDER BY o.collected_at, o.id, m.rowid", parameters
+        REPORT_SELECT + where + " ORDER BY o.collected_at, o.id, m.display_order, m.code", parameters
     )
     reports = {}
     for row in rows:
@@ -56,6 +56,14 @@ def published_reports(db, member_id, report_id=None):
 
 def staff_reports(db, member_id):
     return load_reports(db, "", (member_id,))
+
+
+def has_published_lab_import(db, member_id):
+    return db.execute(
+        """SELECT 1 FROM lab_imports i JOIN orders o ON o.id = i.order_id
+           WHERE o.member_id = ? AND o.status = 'published' LIMIT 1""",
+        (member_id,),
+    ).fetchone() is not None
 
 
 def source_point(report, measurement):

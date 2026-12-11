@@ -1,10 +1,10 @@
 (() => {
-    const { revision, waitMs, nextUrl } = document.currentScript.dataset;
+    const { revision } = document.currentScript.dataset;
     let checking = false;
     let navigating = false;
 
     async function checkForUpdate() {
-        if (checking || navigating) return;
+        if (checking || navigating || document.hidden) return;
         checking = true;
         try {
             const response = await fetch(window.location.href, { method: "HEAD", cache: "no-store" });
@@ -14,8 +14,6 @@
             navigating = true;
             if (response.redirected) {
                 window.location.replace(response.url);
-            } else if (nextUrl && response.headers.has("X-Lifelong-Revision")) {
-                window.location.replace(nextUrl);
             } else {
                 window.location.reload();
             }
@@ -27,7 +25,6 @@
     }
 
     window.setInterval(checkForUpdate, 2000);
-    if (waitMs !== undefined) window.setTimeout(checkForUpdate, Number(waitMs));
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) void checkForUpdate();
     });

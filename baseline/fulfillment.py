@@ -2,9 +2,10 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .catalog import DRAW_CENTERS
+from .catalog import DRAW_CENTERS, PLAN
+from .db import lock_order, transaction
 from .orders import appointment_details, draw_center_details, latest_member_order, member_order
-from .schedule import demo_collection_time, timestamp
+from .schedule import timestamp
 
 FIXTURES = Path(__file__).with_name("fixtures")
 
@@ -14,13 +15,6 @@ class WorkflowError(Exception):
         super().__init__(message)
         self.code = code
         self.status = status
-
-
-FULFILLMENT_STEPS = {
-    "collect": ("booked", "collected"),
-    "import": ("collected", "results_imported"),
-    "publish": ("results_imported", "published"),
-}
 
 
 def fixture(name):
@@ -37,6 +31,30 @@ def save_appointment(db, order_id, slot):
         (order_id, slot["id"], slot["starts_at"], datetime.now(UTC).isoformat(timespec="milliseconds")),
     )
     advance(db, order_id, "booked")
+
+
+def create_follow_up_order(db, member_id, center_id, *, checkout_key, amount_cents):
+    purchase_id = db.execute(
+        """INSERT INTO purchases (member_id, checkout_key, plan_code, amount_cents)
+           VALUES (?, ?, ?, ?) RETURNING id""",
+        (member_id, checkout_key, PLAN.code, amount_cents),
+    ).fetchone()["id"]
+    db.execute(
+        """INSERT INTO orders (member_id, purchase_id, draw_center_id, kind, status, approved_at)
+           VALUES (?, ?, ?, 'follow_up', 'approved', ?)""",
+        (member_id, purchase_id, center_id, timestamp()),
+    )
+
+
+def start_follow_up(db, member_id, completed_order_id):
+    with transaction(db, write=True):
+        order = latest_member_order(db, member_id)
+        # The completed order also identifies the form so retries cannot start another test.
+        if order and order["id"] == completed_order_id and order["status"] == "published":
+            create_follow_up_order(
+                db, member_id, order["draw_center_id"],
+                checkout_key=f"follow-up:{completed_order_id}", amount_cents=0,
+            )
 
 
 def available_slots(db, member_id, order_id=None, *, center_code=None):
@@ -68,11 +86,10 @@ def available_slots(db, member_id, order_id=None, *, center_code=None):
 
 
 def book_slot(db, member_id, order_id, slot_id, *, center_code=None):
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        order = member_order(db, member_id, order_id)
-        if order is None:
+    with transaction(db, write=True):
+        if lock_order(db, order_id, member_id) is None:
             raise WorkflowError("order_not_found", "Order not found.", 404)
+        order = member_order(db, member_id, order_id)
         selected_center = center_code or order["draw_center_code"]
         existing = appointment_details(order)
         if existing:
@@ -99,60 +116,29 @@ def book_slot(db, member_id, order_id, slot_id, *, center_code=None):
 
 def import_report(db, order_id, report, at):
     report_id = db.execute(
-        "INSERT INTO reports (order_id, summary, imported_at) VALUES (?, ?, ?)",
+        "INSERT INTO reports (order_id, summary, imported_at) VALUES (?, ?, ?) RETURNING id",
         (order_id, report["summary"], at),
-    ).lastrowid
+    ).fetchone()["id"]
     db.executemany(
         """INSERT INTO report_measurements
-           (report_id, code, name, group_name, value, unit, reference_low, reference_high)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+           (report_id, code, name, group_name, value, unit, reference_low, reference_high, display_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
             (report_id, row["code"], row["name"], row["group"], row["value"], row["unit"],
-             row.get("reference_low"), row.get("reference_high"))
-            for row in report["measurements"]
+             row.get("reference_low"), row.get("reference_high"), position)
+            for position, row in enumerate(report["measurements"])
         ],
     )
 
 
-def apply_fulfillment_step(db, order_id, action, at, report=None):
-    if action == "collect":
-        db.execute("UPDATE orders SET collected_at = ? WHERE id = ?", (at, order_id))
-    elif action == "import":
-        import_report(db, order_id, report if report is not None else fixture("sample-report.json"), at)
-    elif action == "publish":
-        updated = db.execute(
-            "UPDATE reports SET published_at = ? WHERE order_id = ? AND published_at IS NULL",
-            (at, order_id),
-        )
-        if not updated.rowcount:
-            raise WorkflowError("missing_draft", "Import a report draft before publishing.")
-    advance(db, order_id, FULFILLMENT_STEPS[action][1])
+def collect_sample(db, order_id, at):
+    db.execute("UPDATE orders SET status = 'collected', collected_at = ? WHERE id = ?", (at, order_id))
 
-
-def publish_due_demo_reports(db, member_id=None):
-    pending = """SELECT o.id, a.created_at FROM orders o JOIN appointments a ON a.order_id = o.id
-                 WHERE o.status IN ('booked', 'collected', 'results_imported')"""
-    params = ()
-    if member_id is not None:
-        pending += " AND o.member_id = ?"
-        params = (member_id,)
-
-    now = datetime.now(UTC)
-    due = []
-    for order in db.execute(pending, params):
-        collected_at = demo_collection_time(order["created_at"])
-        if collected_at <= now:
-            due.append((order["id"], collected_at.isoformat(timespec="milliseconds")))
-    if not due:
-        return
-
-    processed_at = now.isoformat(timespec="milliseconds")
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        for order_id, collected_at in due:
-            status = db.execute("SELECT status FROM orders WHERE id = ?", (order_id,)).fetchone()["status"]
-            for action, at in (("collect", collected_at), ("import", processed_at), ("publish", processed_at)):
-                before, after = FULFILLMENT_STEPS[action]
-                if status == before:
-                    apply_fulfillment_step(db, order_id, action, at)
-                    status = after
+def publish_report(db, order_id, at):
+    updated = db.execute(
+        "UPDATE reports SET published_at = ? WHERE order_id = ? AND published_at IS NULL",
+        (at, order_id),
+    )
+    if not updated.rowcount:
+        raise WorkflowError("missing_draft", "Import a report draft before publishing.")
+    advance(db, order_id, "published")

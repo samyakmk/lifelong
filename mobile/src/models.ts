@@ -26,7 +26,6 @@ export interface Dashboard {
     order: { id: number; status: OrderStatus; status_label: string; draw_center: string } | null;
     next_step: { title: string; detail: string } | null;
     appointment: Appointment | null;
-    demo_collection_wait_ms: number | null;
 }
 
 export interface Slot {
@@ -89,7 +88,8 @@ export interface Insight {
 }
 
 export interface ChatAnswer {
-    kind: "change" | "latest" | "first" | "outside_range" | "unsupported" | "insufficient_data";
+    kind: "change" | "latest" | "first" | "outside_range" | "explanation" | "unsupported" | "insufficient_data";
+    mode?: "ai" | "report_lookup";
     answer: string;
     sources: SourcePoint[];
     suggestions: string[];

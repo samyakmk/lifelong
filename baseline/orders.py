@@ -1,9 +1,6 @@
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from math import ceil
 
 from .catalog import DRAW_CENTERS, DRAW_PREP, DRAW_TIMEZONE
-from .schedule import DEMO_DRAW_DELAY_SECONDS, demo_collection_time
 
 
 @dataclass(frozen=True)
@@ -27,7 +24,7 @@ ORDER_STEPS = {
     "booked": OrderStep(
         "Booked",
         "Attend your draw",
-        f"Your appointment is saved. Your sample report will be ready {DEMO_DRAW_DELAY_SECONDS} seconds after booking.",
+        "Your appointment is saved. The lab will process your sample after collection.",
     ),
     "collected": OrderStep(
         "Collected",
@@ -37,7 +34,7 @@ ORDER_STEPS = {
     "results_imported": OrderStep(
         "Results imported",
         "Report review",
-        "Your sample report is being prepared for publication.",
+        "Your lab report is awaiting staff review and publication.",
     ),
     "published": OrderStep(
         "Published",
@@ -50,8 +47,7 @@ ORDER_STEPS = {
 ORDER_SELECT = """SELECT o.id, o.kind, o.status, o.created_at, o.approved_at, o.collected_at,
                         c.id AS draw_center_id, c.code AS draw_center_code, c.name AS draw_center,
                         p.amount_cents,
-                        p.status AS purchase_status, a.id AS appointment_id, a.slot_id, a.starts_at,
-                        a.created_at AS booked_at
+                        p.status AS purchase_status, a.id AS appointment_id, a.slot_id, a.starts_at
                  FROM orders o
                  JOIN purchases p ON p.id = o.purchase_id AND p.member_id = o.member_id
                  JOIN draw_centers c ON c.id = o.draw_center_id
@@ -95,18 +91,11 @@ def appointment_details(order):
     }
 
 
-def demo_collection_wait_ms(order):
-    if order and order["status"] in {"booked", "collected", "results_imported"} and order["booked_at"]:
-        remaining = demo_collection_time(order["booked_at"]) - datetime.now(UTC)
-        return max(0, ceil(remaining.total_seconds() * 1000))
-    return None
-
-
 def member_dashboard(db, member):
     order = latest_member_order(db, member["id"])
     dashboard = {
         "member": dict(member), "order": None, "next_step": None,
-        "appointment": None, "demo_collection_wait_ms": demo_collection_wait_ms(order),
+        "appointment": None,
     }
     if order is not None:
         status = order["status"]

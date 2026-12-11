@@ -4,18 +4,10 @@ from zoneinfo import ZoneInfo
 from .catalog import DRAW_CENTERS, DRAW_TIMEZONE
 
 DRAW_ZONE = ZoneInfo(DRAW_TIMEZONE)
-DEMO_DRAW_DELAY_SECONDS = 15
 
 
 def timestamp(at=None):
     return (at or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="seconds")
-
-
-def demo_collection_time(booked_at):
-    booked = datetime.fromisoformat(booked_at)
-    if booked.tzinfo is None:
-        booked = booked.replace(tzinfo=UTC)
-    return booked + timedelta(seconds=DEMO_DRAW_DELAY_SECONDS)
 
 
 def draw_date(value):
@@ -35,11 +27,11 @@ def visit_time(value):
     return f"{local:%b %d, %Y} · " + local.strftime("%I:%M %p %Z").lstrip("0")
 
 
-def seed_slots(db):
+def seed_slots(db, *, only_if_needed=False):
     schedules = [
-        (center_id, DRAW_CENTERS[code].slot_times)
-        for center_id, code in db.execute("SELECT id, code FROM draw_centers ORDER BY id")
-        if code in DRAW_CENTERS
+        (center["id"], DRAW_CENTERS[center["code"]].slot_times)
+        for center in db.execute("SELECT id, code FROM draw_centers ORDER BY id")
+        if center["code"] in DRAW_CENTERS
     ]
     today = datetime.now(DRAW_ZONE).date()
     rows = []
@@ -51,4 +43,12 @@ def seed_slots(db):
                 for center_id, slot_times in schedules
                 for clock in slot_times
             )
-    db.executemany("INSERT OR IGNORE INTO draw_slots (draw_center_id, starts_at) VALUES (?, ?)", rows)
+    if only_if_needed and rows and db.execute(
+        "SELECT 1 FROM draw_slots WHERE draw_center_id = ? AND starts_at = ?", rows[-1]
+    ).fetchone():
+        return
+    db.executemany(
+        """INSERT INTO draw_slots (draw_center_id, starts_at) VALUES (?, ?)
+           ON CONFLICT (draw_center_id, starts_at) DO NOTHING""",
+        rows,
+    )

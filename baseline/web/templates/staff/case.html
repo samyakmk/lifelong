@@ -36,6 +36,7 @@
       <h2>Order history</h2>
       {% for order in orders %}
         {% set report = reports.get(order.id) %}
+        {% set lab = lab_sources.get(order.id) %}
         <section class="member-card case-order" id="order-{{ order.id }}" aria-labelledby="order-title-{{ order.id }}">
           <div class="case-order-header">
             <div><p class="eyebrow">ORDER #{{ "%04d" | format(order.id) }}</p>
@@ -46,9 +47,29 @@
           <dl class="case-milestones">
             <div><dt>Order placed</dt><dd>{{ order.created_at | visit_time }}</dd></div>
             <div><dt>Approved</dt><dd>{{ order.approved_at | visit_time }}</dd></div>
-            <div><dt>Appointment</dt><dd>{% if order.starts_at %}{{ order.starts_at | visit_time }}<small>{{ order.draw_center }}</small>{% else %}Pending booking{% endif %}</dd></div>
+            <div><dt>Collection</dt><dd>{% if order.starts_at %}{{ order.starts_at | visit_time }}<small>{{ order.draw_center }}</small>{% elif lab %}At-home kit{% else %}Awaiting kit or appointment{% endif %}</dd></div>
             <div><dt>Collected</dt><dd>{{ order.collected_at | visit_time }}</dd></div>
           </dl>
+
+          {% if lab %}
+            <p>Kit <code>{{ lab.kit_id }}</code>{% if lab.lab_report_id %} · Source report <code>{{ lab.lab_report_id }}</code>{% endif %}</p>
+          {% elif order.status in ('approved', 'booked', 'collected') %}
+            <form class="lab-action" method="post" action="{{ url_for('staff.register_kit', member_id=member.id, order_id=order.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label for="kit-{{ order.id }}">Received synthetic kit ID</label>
+              <input id="kit-{{ order.id }}" name="kit_id" placeholder="DEMO-KIT-001" maxlength="45" autocomplete="off" spellcheck="false" required>
+              <button class="button button-small" type="submit">Register received kit</button>
+            </form>
+          {% endif %}
+          {% if lab and (lab.lab_report_id or order.status == 'collected') %}
+            <form class="lab-action" method="post" enctype="multipart/form-data"
+                  action="{{ url_for('staff.upload_report', member_id=member.id, order_id=order.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label for="upload-{{ order.id }}">{{ 'Replay synthetic report' if lab.lab_report_id else 'Synthetic lab report' }}</label>
+              <input id="upload-{{ order.id }}" name="report" type="file" accept=".json,application/json" required>
+              <button class="button button-small" type="submit">{{ 'Verify replay' if lab.lab_report_id else 'Import draft' }}</button>
+            </form>
+          {% endif %}
 
           {% if report %}
             <div class="report-preview">
@@ -58,7 +79,7 @@
               </div>
               <p class="report-dates">Imported {{ report.imported_at | visit_time }}{% if report.published_at %}<span>Published {{ report.published_at | visit_time }}</span>{% endif %}</p>
               <p>{{ report.summary }}</p>
-              <details {% if not report.published_at %}open{% endif %}>
+              <details>
                 <summary>{{ report.measurements | length }} measurements</summary>
                 <ul class="report-measurements">
                   {% for measurement in report.measurements %}
@@ -67,7 +88,23 @@
                   {% endfor %}
                 </ul>
               </details>
+              {% if lab and lab.lab_report_id and order.status == 'results_imported' %}
+                <form class="lab-action" method="post" action="{{ url_for('staff.release_report', member_id=member.id, order_id=order.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="button button-small" type="submit">Publish to member</button>
+                </form>
+              {% endif %}
             </div>
+          {% endif %}
+          {% if audit_events.get(order.id) %}
+            <details class="lab-action">
+              <summary>Activity log</summary>
+              <ul>
+                {% for event in audit_events[order.id] %}
+                  <li>{{ event.action | capitalize }} · {{ event.occurred_at | visit_time }} · {{ event.actor }}</li>
+                {% endfor %}
+              </ul>
+            </details>
           {% endif %}
         </section>
       {% else %}

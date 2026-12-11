@@ -1,22 +1,27 @@
+import json
 import re
 import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from itertools import product
 from unittest.mock import patch
-
-from werkzeug.security import generate_password_hash
+from urllib.error import URLError
 
 from baseline import create_app
+from baseline.catalog import INTAKE_QUESTIONS
 from baseline.db import get_db
-from baseline.demo_identity import PREPARED_EMAIL, PREPARED_PASSWORD, STAFF_EMAIL, STAFF_PASSWORD
-from baseline.fulfillment import apply_fulfillment_step
+from baseline.demo_identity import PREPARED_EMAIL, PREPARED_PASSWORD
+from baseline.fulfillment import advance, collect_sample, fixture, import_report, publish_report
+from baseline.lab import MAX_REPORT_BYTES
 from baseline.seed import seed_prepared_member
 
 PREFIX = "/api/v1"
 MEMBER_PASSWORD = "demo"
 LDL_QUESTION = "What changed in my LDL cholesterol since my first test?"
+STAFF_EMAIL = "owner@example.test"
 
 
 def hidden(response, field):
@@ -27,19 +32,23 @@ class FulfillmentTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.app = create_app(directory.name)
+        self.app = create_app(directory.name, staff_google_settings={
+            "LIFELONG_STAFF_GOOGLE_CLIENT_ID": "test-client",
+            "LIFELONG_STAFF_GOOGLE_CLIENT_SECRET": "test-secret",
+            "LIFELONG_STAFF_GOOGLE_EMAIL": STAFF_EMAIL,
+        })
         self.app.testing = True
         self.client = self.app.test_client()
         self.staff = self.app.test_client()
 
-    def enroll(self, name="Jordan Rowan", email="jordan@example.test"):
+    def enroll(self, name="Jordan Rowan", email="jordan@example.test", *, goal="establish_baseline", prior_testing="no"):
         browser = self.app.test_client()
         form = browser.get("/join")
         response = browser.post("/join", data={
             "csrf_token": hidden(form, "csrf_token"),
             "checkout_key": hidden(form, "checkout_key"),
             "email": email, "name": name, "password": MEMBER_PASSWORD,
-            "goal": "establish_baseline", "prior_testing": "no",
+            "goal": goal, "prior_testing": prior_testing,
             "consent": "yes",
         })
         self.assertEqual(response.status_code, 303)
@@ -54,11 +63,31 @@ class FulfillmentTests(unittest.TestCase):
         return {"Authorization": "Bearer " + response.json["access_token"]}
 
     def staff_login(self):
-        page = self.staff.get("/staff")
-        response = self.staff.post("/staff", data={
-            "csrf_token": hidden(page, "csrf_token"), "email": STAFF_EMAIL, "password": STAFF_PASSWORD,
-        })
-        self.assertEqual(response.status_code, 303)
+        with self.staff.session_transaction() as session:
+            session["staff_google"] = {"email": STAFF_EMAIL, "expires": datetime.now(UTC).timestamp() + 3600}
+
+    def lab_post(self, member_id, order_id, action, data=None):
+        case_path = f"/staff/members/{member_id}"
+        token = hidden(self.staff.get(case_path), "csrf_token")
+        return self.staff.post(f"{case_path}/orders/{order_id}/{action}", data={"csrf_token": token, **(data or {})})
+
+    def lab_payload(self, order_id):
+        rows = fixture("sample-report.json")["measurements"]
+        return {
+            "schema_version": 1, "synthetic": True, "kit_id": f"DEMO-KIT-{order_id:03d}",
+            "lab_report_id": f"DEMO-REPORT-{order_id:03d}",
+            "measurements": [{"reference_low": None, "reference_high": None, **row} for row in rows],
+        }
+
+    def upload(self, member_id, order_id, payload):
+        raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        return self.lab_post(member_id, order_id, "import", {"report": (BytesIO(raw), "lab.json")})
+
+    def publish_lab(self, member_id, order_id):
+        payload = self.lab_payload(order_id)
+        self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", {"kit_id": payload["kit_id"]}).status_code, 303)
+        self.assertEqual(self.upload(member_id, order_id, payload).status_code, 303)
+        self.assertEqual(self.lab_post(member_id, order_id, "publish").status_code, 303)
 
     def live_revision(self, client, path):
         response = client.head(path)
@@ -79,164 +108,178 @@ class FulfillmentTests(unittest.TestCase):
             self.assertEqual(seed_prepared_member(db), first)
         return self.bearer(PREPARED_EMAIL, PREPARED_PASSWORD)
 
-    def test_staff_default_password_updates_in_existing_demo_database(self):
-        old_password = "BaselineStaffDemo-27!"
+    def test_legacy_staff_password_and_session_do_not_authorize(self):
+        self.assertEqual(self.staff.post("/staff", data={"username": "staff", "password": "staff"}).status_code, 405)
+        with self.staff.session_transaction() as session:
+            session["staff_id"] = 1
+        self.assertIn(b"Sign in with Google", self.staff.get("/staff").data)
+        self.assertEqual(self.staff.get("/staff/members/1").status_code, 303)
+
+    def test_existing_report_measurements_keep_their_order_after_upgrade(self):
+        auth = self.prepared()
+        before = self.client.get(PREFIX + "/member/reports", headers=auth).json["reports"]
+        self.assertTrue(before)
         with self.app.app_context():
             db = get_db()
             with db:
-                db.execute(
-                    "UPDATE staff_users SET password_hash = ? WHERE email = ?",
-                    (generate_password_hash(old_password), STAFF_EMAIL),
-                )
-        staff = create_app(self.app.instance_path).test_client()
-        for password, status in ((old_password, 401), ("staff", 303)):
-            page = staff.get("/staff")
-            response = staff.post("/staff", data={
-                "csrf_token": hidden(page, "csrf_token"), "email": STAFF_EMAIL, "password": password,
-            })
-            self.assertEqual(response.status_code, status)
-        self.assertIn(b"Fulfillment", staff.get("/staff").data)
+                db.execute("ALTER TABLE report_measurements DROP COLUMN display_order")
+        restarted = create_app(self.app.instance_path).test_client()
+        self.assertEqual(restarted.get(PREFIX + "/member/reports", headers=auth).json["reports"], before)
 
-    def test_demo_report_publishes_after_fifteen_seconds_without_staff(self):
-        browser, auth, _, order_id = self.enroll()
-        slot = self.client.get(PREFIX + "/member/slots", headers=auth).json["slots"][0]
-        booked_at = datetime(2026, 11, 24, 12, 0, 0, 123000, tzinfo=UTC)
-        deadline = booked_at + timedelta(seconds=15)
-
-        with (
-            patch("baseline.fulfillment.datetime", wraps=datetime) as clock,
-            patch("baseline.orders.datetime", new=clock),
-        ):
-            clock.now.return_value = booked_at
-            booked = self.booking(auth, order_id, slot["id"])
-            self.assertEqual(booked.status_code, 200)
-            self.assertIn(b"live-page.js", browser.get("/member/book").data)
-
-            clock.now.return_value = deadline - timedelta(milliseconds=1)
-            dashboard = self.client.get(PREFIX + "/member", headers=auth).json
-            self.assertEqual(dashboard["order"]["status"], "booked")
-            self.assertIsNone(dashboard["order"]["collected_at"])
-            self.assertEqual(dashboard["demo_collection_wait_ms"], 1)
-            self.assertEqual(self.client.get(PREFIX + "/member/reports", headers=auth).json, {
-                "reports": [], "demo_collection_wait_ms": 1,
-            })
-            pending = browser.get("/member/results")
-            self.assertIn(b"Reports pending", pending.data)
-            self.assertIn(b"live-page.js", pending.data)
-
-            self.assertEqual(self.booking(auth, order_id, slot["id"]).json, booked.json)
-            restarted = create_app(self.app.instance_path).test_client()
-
-            clock.now.return_value = deadline
-            results = restarted.get(PREFIX + "/member/reports", headers=auth).json
-            self.assertIsNone(results["demo_collection_wait_ms"])
-            report, = results["reports"]
-            self.assertEqual(report["order_id"], order_id)
-            self.assertEqual(report["published_at"], deadline.isoformat(timespec="milliseconds"))
-            self.assertTrue(report["measurements"])
-            dashboard = restarted.get(PREFIX + "/member", headers=auth).json
-            self.assertEqual(dashboard["order"]["status"], "published")
-            self.assertEqual(dashboard["order"]["collected_at"], deadline.isoformat(timespec="milliseconds"))
-            self.assertEqual(dashboard["appointment"], booked.json["appointment"])
-            self.assertIsNone(dashboard["demo_collection_wait_ms"])
-
-        self.assertIn(b"Open Results", browser.get("/member").data)
-        self.assertIn(b"136 mg/dL", browser.get("/member/results").data)
-        self.assertEqual(self.client.get(PREFIX + "/member/reports", headers=auth).json["reports"], [report])
-
-    def test_failed_demo_publication_rolls_back_and_concurrent_retries_publish_once(self):
-        browser, auth, _, order_id = self.enroll()
-        slot = self.client.get(PREFIX + "/member/slots", headers=auth).json["slots"][0]
-        with patch("baseline.fulfillment.datetime", wraps=datetime) as clock:
-            clock.now.return_value = datetime.now(UTC) - timedelta(seconds=20)
-            self.assertEqual(self.booking(auth, order_id, slot["id"]).status_code, 200)
-
-        with self.app.app_context():
-            get_db().execute(
-                """CREATE TRIGGER fail_publication BEFORE UPDATE OF published_at ON reports
-                   BEGIN SELECT RAISE(ABORT, 'test publication failure'); END"""
-            )
-        with self.assertRaises(sqlite3.IntegrityError):
-            browser.get("/member/results")
-        with self.app.app_context():
-            db = get_db()
-            status = db.execute("SELECT status, collected_at FROM orders WHERE id = ?", (order_id,)).fetchone()
-            self.assertEqual(tuple(status), ("booked", None))
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM reports").fetchone()[0], 0)
-            db.execute("DROP TRIGGER fail_publication")
-
-        def get_reports(_):
-            return self.app.test_client().get(PREFIX + "/member/reports", headers=auth).json["reports"]
-
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            first, second = executor.map(get_reports, range(2))
-        self.assertEqual(len(first), 1)
-        self.assertEqual(first, second)
-
-    def test_automatic_publication_keeps_legacy_drafts_and_other_accounts_private(self):
-        booked_at = datetime.now(UTC)
-        clock = self.enterContext(patch("baseline.fulfillment.datetime", wraps=datetime))
-        clock.now.return_value = booked_at
-        prepared = self.prepared()
-        browser, auth, member_id, order_id = self.enroll()
+    def test_at_home_import_preview_replay_publish_and_member_isolation(self):
         self.staff_login()
-        queue = self.staff.get("/staff")
-        self.assertIn(b"Jordan Rowan", queue.data)
-        self.assertIn(b"Casey Harper", queue.data)
-        self.assertIn(b"Ready to book", queue.data)
-        self.assertIn(b"Awaiting member booking", queue.data)
-        self.assertNotIn(b"Approve order", queue.data)
-
-        self.assertIn(b"Schedule your draw", browser.get("/member").data)
-
-        availability = self.client.get(PREFIX + "/member/slots", headers=auth).json
-        self.assertEqual(availability["status"], "approved")
-        slot = availability["slots"][0]
-        booked = self.booking(auth, order_id, slot["id"])
-        replay = self.booking(auth, order_id, slot["id"])
-        self.assertEqual(booked.status_code, 200)
-        self.assertEqual(replay.json, booked.json)
-        self.assertEqual(booked.json["appointment"]["starts_at"], slot["starts_at"])
-        other_slot = availability["slots"][1]["id"]
-        self.assertEqual(self.booking(auth, order_id, other_slot).json["error"]["code"], "already_booked")
-        self.assertIn(b"Draw appointment", browser.get("/member").data)
-
-        with self.app.app_context():
-            db = get_db()
-            with db:
-                for step in ("collect", "import"):
-                    apply_fulfillment_step(db, order_id, step, booked_at.isoformat())
-        case = self.staff.get(f"/staff/members/{member_id}")
-        self.assertIn(b"Draft", case.data)
+        other_auth = self.prepared()
+        browser, auth, member_id, order_id = self.enroll()
+        case_path = f"/staff/members/{member_id}"
+        self.assertIn(b"Register received kit", self.staff.get(case_path).data)
+        self.assertEqual(self.lab_post(member_id, order_id, "publish").status_code, 409)
+        payload = self.lab_payload(order_id)
+        kit = {"kit_id": payload["kit_id"]}
+        self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", kit).status_code, 303)
+        self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", kit).status_code, 303)
+        self.assertIn(b"At-home kit", self.staff.get(case_path).data)
+        dashboard = self.client.get(PREFIX + "/member", headers=auth).json
+        self.assertEqual(dashboard["order"]["status"], "collected")
+        self.assertIsNone(dashboard["appointment"])
+        self.assertEqual(self.upload(member_id, order_id, payload).status_code, 303)
+        self.assertEqual(self.upload(member_id, order_id, payload).status_code, 303)
+        case = self.staff.get(case_path)
+        self.assertIn(payload["lab_report_id"].encode(), case.data)
         self.assertIn(b"136 mg/dL", case.data)
-        self.assertNotIn(b"Publish results", case.data)
+        self.assertIn(b"Publish to member", case.data)
         with self.app.app_context():
-            db = get_db()
-            draft = db.execute("SELECT id, published_at FROM reports WHERE order_id = ?", (order_id,)).fetchone()
-            self.assertIsNone(draft["published_at"])
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM appointments WHERE order_id = ?", (order_id,)).fetchone()[0], 1)
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM reports WHERE order_id = ?", (order_id,)).fetchone()[0], 1)
+            report_id = get_db().execute("SELECT id FROM reports WHERE order_id = ?", (order_id,)).fetchone()["id"]
 
         for resource in ("reports", "trends", "insights"):
             self.assertEqual(self.client.get(f"{PREFIX}/member/{resource}", headers=auth).json[resource], [])
-        answer = self.client.post(PREFIX + "/member/chat", headers=auth, json={"question": "What is my latest LDL?"})
-        self.assertEqual(answer.json["kind"], "insufficient_data")
-        self.assertEqual(answer.json["sources"], [])
-        for headers in (auth, prepared):
-            self.assertEqual(self.client.get(f"{PREFIX}/member/reports/{draft['id']}", headers=headers).status_code, 404)
+        report_url = f"{PREFIX}/member/reports/{report_id}"
+        self.assertEqual(self.client.get(report_url, headers=auth).status_code, 404)
+        self.assertNotIn(b"136 mg/dL", browser.get("/member/results").data)
+        self.assertEqual(self.lab_post(member_id, order_id, "publish").status_code, 303)
+        self.assertEqual(self.lab_post(member_id, order_id, "publish").status_code, 303)
+        report = self.client.get(report_url, headers=auth).json["report"]
+        self.assertIsNotNone(report["published_at"])
+        self.assertEqual(len(report["measurements"]), len(payload["measurements"]))
+        self.assertEqual(self.client.get(report_url, headers=other_auth).status_code, 404)
+        self.assertIn(b"136 mg/dL", browser.get("/member/results").data)
+        self.assertIn(b"Activity log", self.staff.get(case_path).data)
+        with self.app.app_context():
+            events = get_db().execute("SELECT action, actor FROM lab_audit_events WHERE order_id = ?", (order_id,))
+            self.assertEqual(dict(map(tuple, events)), {key: STAFF_EMAIL for key in ("received", "imported", "published")})
+        self.app.config["CHATGPT_API_KEY"] = "enabled-for-fixtures"
+        with patch("baseline.chat.request_answer", side_effect=AssertionError("Uploaded values must stay local")):
+            answer = self.client.post(PREFIX + "/member/chat", headers=auth, json={"question": "What is my latest LDL?"})
+            self.assertEqual([point["value"] for point in answer.json["sources"]], [136])
+            token = hidden(browser.get("/member/results?view=chat"), "csrf_token")
+            response = browser.post("/member/results?view=chat", data={"csrf_token": token, "question": "What is my latest LDL?"})
+            self.assertIn(b"136 mg/dL", response.data)
 
-        clock.now.return_value = booked_at + timedelta(seconds=15)
-        own = self.client.get(f"{PREFIX}/member/reports/{draft['id']}", headers=auth).json["report"]
-        self.assertIsNotNone(own["published_at"])
-        other = self.client.get(PREFIX + "/member/reports", headers=prepared).json["reports"]
-        self.assertEqual(len(other), 2)
-        self.assertEqual(self.client.get(f"{PREFIX}/member/reports/{draft['id']}", headers=prepared).status_code, 404)
-        self.assertEqual(self.client.get(f"{PREFIX}/member/reports/{other[0]['id']}", headers=auth).status_code, 404)
-        self.assertEqual(len(self.client.get(PREFIX + "/member/trends", headers=auth).json["trends"][0]["points"]), 1)
-        self.assertEqual(self.client.get(PREFIX + "/member/insights", headers=auth).json["insights"], [])
-        answer = self.client.post(PREFIX + "/member/chat", headers=auth, json={"question": "What is my latest LDL?"})
-        self.assertEqual([point["value"] for point in answer.json["sources"]], [136])
-        self.assertIn(b"Your report is published", browser.get("/member").data)
+    def test_upload_requires_staff_csrf_matching_kit_and_valid_payload(self):
+        self.staff_login()
+        browser, _, member_id, order_id = self.enroll()
+        _, _, other_member, other_order = self.enroll(email="second@example.test")
+        url = f"/staff/members/{member_id}/orders/{order_id}/import"
+        payload = self.lab_payload(order_id)
+        self.assertEqual(browser.post(url).status_code, 403)
+        self.assertEqual(self.staff.post(url).status_code, 400)
+        self.assertEqual(self.upload(member_id, order_id, payload).status_code, 409)
+        kit = {"kit_id": payload["kit_id"]}
+        self.assertEqual(self.lab_post(other_member, order_id, "receive-kit", kit).status_code, 404)
+        self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", kit).status_code, 303)
+        self.assertEqual(self.lab_post(other_member, other_order, "receive-kit", kit).status_code, 409)
+        other_payload = self.lab_payload(other_order)
+        self.assertEqual(self.lab_post(other_member, other_order, "receive-kit", {"kit_id": other_payload["kit_id"]}).status_code, 303)
+        for invalid, status in (
+            (b"wrong format", 422),
+            (b'{"kit_id":"DEMO-AAA-001","kit_id":"DEMO-AAA-002"}', 422),
+            (b"x" * (MAX_REPORT_BYTES + 1), 413),
+            ({**payload, "synthetic": False}, 422),
+            ({**payload, "schema_version": True}, 422),
+            ({**payload, "patient": "unexpected"}, 422),
+            ({**payload, "kit_id": "DEMO-WRONG-999"}, 409),
+            ({**payload, "measurements": [payload["measurements"][0]] * 2}, 422),
+            ({**payload, "measurements": [{**payload["measurements"][0], "value": float("nan")}]}, 422),
+            ({**payload, "measurements": [{**payload["measurements"][0], "reference_low": 5, "reference_high": 4}]}, 422),
+        ):
+            with self.subTest(status=status):
+                self.assertEqual(self.upload(member_id, order_id, invalid).status_code, status)
+        with self.app.app_context():
+            self.assertEqual(get_db().execute("SELECT count(*) FROM lab_imports").fetchone()[0], 0)
+            self.assertEqual(get_db().execute("SELECT count(*) FROM reports").fetchone()[0], 0)
+        self.assertEqual(self.upload(member_id, order_id, payload).status_code, 303)
+        changed = {**payload, "measurements": [{**payload["measurements"][0], "value": 27}]}
+        self.assertEqual(self.upload(member_id, order_id, changed).status_code, 409)
+        duplicate = {**other_payload, "lab_report_id": payload["lab_report_id"]}
+        self.assertEqual(self.upload(other_member, other_order, duplicate).status_code, 409)
+
+    def test_failed_import_rolls_back_and_concurrent_replays_make_one_draft(self):
+        _, auth, member_id, order_id = self.enroll()
+        self.staff_login()
+        payload = self.lab_payload(order_id)
+        kit = {"kit_id": payload["kit_id"]}
+        self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", kit).status_code, 303)
+        with self.app.app_context():
+            db = get_db()
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "Missing lab import"):
+                with db:
+                    import_report(db, order_id, fixture("sample-report.json"), datetime.now(UTC).isoformat())
+                    advance(db, order_id, "results_imported")
+            db.execute(
+                """CREATE TRIGGER fail_import BEFORE INSERT ON report_measurements
+                   BEGIN SELECT RAISE(ABORT, 'test import failure'); END"""
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.upload(member_id, order_id, payload)
+        with self.app.app_context():
+            db = get_db()
+            for table in ("reports", "lab_imports"):
+                self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+            db.execute("DROP TRIGGER fail_import")
+
+        def upload_replay(_):
+            staff = self.app.test_client()
+            with staff.session_transaction() as session:
+                session["staff_google"] = {"email": STAFF_EMAIL, "expires": datetime.now(UTC).timestamp() + 3600}
+            case = staff.get(f"/staff/members/{member_id}")
+            return staff.post(f"/staff/members/{member_id}/orders/{order_id}/import", data={
+                "csrf_token": hidden(case, "csrf_token"), "report": (BytesIO(json.dumps(payload).encode()), "lab.json"),
+            }).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            self.assertEqual(list(executor.map(upload_replay, range(2))), [303, 303])
+        with self.app.app_context():
+            db = get_db()
+            self.assertEqual(db.execute("SELECT count(*) FROM reports").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM lab_imports").fetchone()[0], 1)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "Missing lab import or release event"):
+                with db:
+                    publish_report(db, order_id, datetime.now(UTC).isoformat())
+        self.assertEqual(self.client.get(PREFIX + "/member/reports", headers=auth).json["reports"], [])
+
+    def test_member_and_staff_reads_do_not_generate_or_publish_reports(self):
+        browser, auth, member_id, order_id = self.enroll()
+        self.staff_login()
+        slot = self.client.get(PREFIX + "/member/slots", headers=auth).json["slots"][0]
+        booked_at = datetime.now(UTC) - timedelta(days=1)
+        with patch("baseline.fulfillment.datetime", wraps=datetime) as clock:
+            clock.now.return_value = booked_at
+            self.assertEqual(self.booking(auth, order_id, slot["id"]).status_code, 200)
+        self.assertIn(b"Awaiting specimen", self.staff.get("/staff").data)
+        self.assertIn(b"Reports pending", browser.get("/member/results").data)
+        self.assertEqual(self.client.get(PREFIX + "/member/reports", headers=auth).json, {
+            "reports": [], "demo_collection_wait_ms": None,
+        })
+        with self.app.app_context():
+            db = get_db()
+            with db:
+                collect_sample(db, order_id, booked_at.isoformat())
+                import_report(db, order_id, fixture("sample-report.json"), booked_at.isoformat())
+                advance(db, order_id, "results_imported")
+        case = self.staff.get(f"/staff/members/{member_id}")
+        self.assertIn(b"Draft", case.data)
+        self.assertNotIn(b"Publish to member", case.data)
+        self.assertEqual(self.lab_post(member_id, order_id, "publish").status_code, 409)
+        self.assertEqual(self.client.get(PREFIX + "/member/reports", headers=auth).json["reports"], [])
 
     def test_prepared_trends_insights_and_answers_are_source_grounded(self):
         auth = self.prepared()
@@ -285,6 +328,65 @@ class FulfillmentTests(unittest.TestCase):
         self.assertEqual(answer["kind"], "insufficient_data")
         self.assertIn("different units", answer["answer"])
 
+    def test_web_and_mobile_chat_use_the_same_model_and_published_sources(self):
+        auth = self.prepared()
+        self.app.config["CHATGPT_API_KEY"] = "test-key"
+        _, other_auth, _, _ = self.enroll()
+        question = "Put my early and recent LDL and HDL side by side."
+        model_answer = {"kind": "explanation", "answer": "A model-written comparison.", "source_ids": [1, 2, 3, 4]}
+        output = {"status": "completed", "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": json.dumps(model_answer)},
+        ]}]}
+
+        browser = self.app.test_client()
+        login = browser.get("/member")
+        self.assertEqual(browser.post("/member", data={
+            "email": PREPARED_EMAIL, "password": PREPARED_PASSWORD, "csrf_token": hidden(login, "csrf_token"),
+        }).status_code, 303)
+
+        with patch("baseline.openai_chat.urlopen", side_effect=lambda *_args, **_kwargs: BytesIO(json.dumps(output).encode())) as provider:
+            self.assertEqual(self.client.post(PREFIX + "/member/chat", json={"question": question}).status_code, 401)
+            empty = self.client.post(PREFIX + "/member/chat", headers=other_auth, json={"question": "What is my latest LDL?"})
+            self.assertEqual(empty.json["kind"], "insufficient_data")
+            mobile = self.client.post(PREFIX + "/member/chat", headers=auth, json={"question": question}).json
+            page = browser.get("/member/results?view=chat")
+            web = browser.post("/member/results?view=chat", data={
+                "question": question, "csrf_token": hidden(page, "csrf_token"),
+            })
+
+        self.assertEqual(provider.call_count, 2)
+        self.assertEqual(mobile["mode"], "ai")
+        self.assertEqual([point["value"] for point in mobile["sources"]], [142, 50, 104, 57])
+        self.assertIn(b"A model-written comparison.", web.data)
+        for call in provider.call_args_list:
+            outbound = call.args[0]
+            payload = json.loads(outbound.data)
+            context = json.loads(payload["input"])
+            self.assertEqual(context["question"], question)
+            self.assertEqual(len(context["readings"]), 4)
+            self.assertEqual(context["changes"][0], [1, 3, -38.0])
+            self.assertNotIn(PREPARED_EMAIL, payload["input"])
+            self.assertNotIn("Casey Harper", payload["input"])
+            self.assertFalse(payload["store"])
+            self.assertLessEqual(payload["max_output_tokens"], 350)
+
+    def test_chat_falls_back_when_model_is_unavailable_or_cites_unknown_readings(self):
+        auth = self.prepared()
+        self.app.config["CHATGPT_API_KEY"] = "test-key"
+        bad_answer = {"kind": "latest", "answer": "An invalid model answer.", "source_ids": [100]}
+        output = {"status": "completed", "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": json.dumps(bad_answer)},
+        ]}]}
+        with (
+            patch("baseline.openai_chat.urlopen", side_effect=[URLError("test network error"), BytesIO(json.dumps(output).encode())]),
+            self.assertLogs("baseline.chat", level="WARNING"),
+        ):
+            for _ in range(2):
+                result = self.client.post(PREFIX + "/member/chat", headers=auth, json={"question": LDL_QUESTION})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json["mode"], "report_lookup")
+                self.assertIn("decreased by 38 mg/dL", result.json["answer"])
+
     def test_staff_authorization_cookie_csrf_and_resource_ownership(self):
         browser, auth, member_id, order_id = self.enroll()
         _, other_auth, _, _ = self.enroll("Robin Shaw", "robin@example.test")
@@ -295,7 +397,7 @@ class FulfillmentTests(unittest.TestCase):
         self.assertEqual(self.booking(other_auth, order_id, 1).status_code, 404)
         self.staff_login()
         staff_page = self.staff.get("/staff")
-        for step in ("approve", "collect", "import", "publish"):
+        for step in ("approve", "collect"):
             target = f"/staff/members/{member_id}/orders/{order_id}/{step}"
             self.assertEqual(self.staff.post(target, data={"csrf_token": hidden(staff_page, "csrf_token")}).status_code, 404)
         self.assertEqual(self.client.get(PREFIX + "/member", headers=auth).json["order"]["status"], "approved")
@@ -350,9 +452,6 @@ class FulfillmentTests(unittest.TestCase):
             self.assertEqual(get_db().execute("SELECT COUNT(*) FROM appointments").fetchone()[0], 1)
 
     def test_browser_booking_and_publication_use_the_shared_fulfillment_records(self):
-        booked_at = datetime.now(UTC)
-        clock = self.enterContext(patch("baseline.fulfillment.datetime", wraps=datetime))
-        clock.now.return_value = booked_at
         self.staff_login()
         empty_queue = self.live_revision(self.staff, "/staff")
         browser, auth, member_id, order_id = self.enroll()
@@ -394,7 +493,7 @@ class FulfillmentTests(unittest.TestCase):
         self.assertNotIn(b"136 mg/dL", pending.data)
         self.assertEqual(browser.get("/member/results?draw=1").status_code, 404)
 
-        clock.now.return_value = booked_at + timedelta(seconds=15)
+        self.publish_lab(member_id, order_id)
         self.assertNotEqual(case_booked, self.live_revision(self.staff, case_path))
         self.assertNotEqual(home_booked, self.live_revision(browser, "/member"))
         self.assertNotEqual(results_pending, self.live_revision(browser, "/member/results"))
@@ -417,6 +516,122 @@ class FulfillmentTests(unittest.TestCase):
             self.assertIn(slot["starts_at"].encode(), page.data)
             self.assertIn(b"Alder Quarter (demo)", page.data)
         self.assertNotIn(b"Appointment booked", other.get("/member/book").data)
+
+    def test_draws_tab_can_book_repeated_follow_ups_and_preserve_prior_results(self):
+        browser, auth, member_id, baseline_id = self.enroll()
+        self.staff_login()
+        tests_path = "/member/tests"
+        follow_up_path = tests_path + "/follow-up"
+        picker = browser.get(tests_path)
+        token = hidden(picker, "csrf_token")
+        self.assertIn(b'href="/member/tests" aria-current="page">Draws', picker.data)
+        self.assertIn(b'href="/member/tests" aria-current="page">Draws', browser.get("/member/book").data)
+        self.assertIn(b'href="/member/tests">Book a draw', browser.get("/member").data)
+        self.assertNotIn(b"Book another draw", picker.data)
+        self.assertEqual(self.app.test_client().get(tests_path).location, "/member")
+        self.assertEqual(browser.post(follow_up_path, data={"completed_order_id": baseline_id}).status_code, 400)
+        premature = {"csrf_token": token, "completed_order_id": baseline_id}
+        self.assertEqual(browser.post(follow_up_path, data=premature).location, tests_path)
+        self.assertEqual(self.client.get(PREFIX + "/member", headers=auth).json["order"]["id"], baseline_id)
+
+        order_ids = []
+        completed_form = None
+        for _ in range(3):
+            times = browser.get(tests_path + "?center=juniper")
+            form = {"csrf_token": token, "order_id": hidden(times, "order_id"), "slot_id": hidden(times, "slot_id")}
+            order_ids.append(int(form["order_id"]))
+            booked = browser.post(tests_path + "?center=juniper", data=form, follow_redirects=True)
+            self.assertIn(b"Appointment booked", booked.data)
+            self.assertNotIn(b"Book another draw", booked.data)
+            self.assertNotIn(b"Book another draw", browser.get("/member").data)
+            before_publication = self.live_revision(browser, tests_path)
+            reports = self.client.get(PREFIX + "/member/reports", headers=auth).json["reports"]
+            self.assertEqual([report["order_id"] for report in reports], order_ids[:-1])
+
+            self.publish_lab(member_id, order_ids[-1])
+            self.assertNotEqual(before_publication, self.live_revision(browser, tests_path))
+            ready = browser.get(tests_path)
+            self.assertIn(b"Book another draw", ready.data)
+            home = browser.get("/member")
+            self.assertIn(b"Open Results", home.data)
+            self.assertIn(b"Book another draw", home.data)
+            self.assertIn(b'action="/member/tests/follow-up"', home.data)
+            if completed_form:
+                self.assertEqual(browser.post(follow_up_path, data=completed_form).location, tests_path)
+                self.assertEqual(hidden(browser.get(tests_path), "completed_order_id"), form["order_id"])
+            booking_page = home if len(order_ids) == 1 else ready
+            completed_form = {"csrf_token": token, "completed_order_id": hidden(booking_page, "completed_order_id")}
+            if len(order_ids) < 3:
+                started = browser.post(follow_up_path, data=completed_form, follow_redirects=True)
+                self.assertIn(b"Choose a draw center", started.data)
+                self.assertEqual(browser.post(follow_up_path, data=completed_form).location, tests_path)
+
+        reports = self.client.get(PREFIX + "/member/reports", headers=auth).json["reports"]
+        self.assertEqual([report["order_id"] for report in reports], order_ids)
+        self.assertEqual([report["kind"] for report in reports], ["baseline", "follow_up", "follow_up"])
+        results = browser.get("/member/results")
+        self.assertIn(b"3 published draws", results.data)
+        self.assertIn(b'href="/member/tests">Draws', results.data)
+        for report in reports:
+            label = f"Report #{report['id']}".encode()
+            self.assertIn(label, results.data)
+            self.assertIn(b"Clinician summary", browser.get(f"/member/results?draw={report['id']}").data)
+
+    def test_every_intake_option_allows_booking_another_draw(self):
+        self.staff_login()
+        answers = product(INTAKE_QUESTIONS["goal"][1], INTAKE_QUESTIONS["prior_testing"][1])
+        for index, (goal, prior_testing) in enumerate(answers):
+            with self.subTest(goal=goal, prior_testing=prior_testing):
+                browser, auth, member_id, order_id = self.enroll(
+                    email=f"intake-{index}@example.test", goal=goal, prior_testing=prior_testing,
+                )
+                slots = self.client.get(PREFIX + "/member/slots", headers=auth).json["slots"]
+                self.assertEqual(self.booking(auth, order_id, slots[0]["id"]).status_code, 200)
+
+                self.publish_lab(member_id, order_id)
+                home = browser.get("/member")
+                self.assertIn(b"Book another draw", home.data)
+                self.assertEqual(hidden(home, "completed_order_id"), str(order_id))
+                started = browser.post("/member/tests/follow-up", data={
+                    "csrf_token": hidden(home, "csrf_token"), "completed_order_id": order_id,
+                }, follow_redirects=True)
+                self.assertIn(b"Choose a draw center", started.data)
+                dashboard = self.client.get(PREFIX + "/member", headers=auth).json
+                self.assertEqual(dashboard["order"]["kind"], "follow_up")
+                self.assertEqual(dashboard["order"]["status"], "approved")
+
+    def test_simultaneous_follow_up_requests_create_one_order_for_the_prepared_member(self):
+        auth = self.prepared()
+        member = self.client.get(PREFIX + "/member", headers=auth).json
+        completed_order_id = member["order"]["id"]
+        browser = self.app.test_client()
+        login = browser.get("/member")
+        browser.post("/member", data={
+            "csrf_token": hidden(login, "csrf_token"), "email": PREPARED_EMAIL, "password": PREPARED_PASSWORD,
+        })
+        form = {
+            "csrf_token": hidden(browser.get("/member/tests"), "csrf_token"),
+            "completed_order_id": completed_order_id,
+        }
+        cookie_name = self.app.config["SESSION_COOKIE_NAME"]
+        cookie = browser.get_cookie(cookie_name)
+
+        def start_test(_):
+            client = self.app.test_client()
+            client.set_cookie(cookie_name, cookie.value)
+            return client.post("/member/tests/follow-up", data=form).location
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            self.assertEqual(list(executor.map(start_test, range(2))), ["/member/tests"] * 2)
+        with self.app.app_context():
+            db = get_db()
+            rows = db.execute(
+                """SELECT o.kind, o.status, p.amount_cents FROM orders o JOIN purchases p ON p.id = o.purchase_id
+                   WHERE o.member_id = ? AND o.id > ?""",
+                (member["member"]["id"], completed_order_id),
+            ).fetchall()
+            self.assertEqual([tuple(row) for row in rows], [("follow_up", "approved", 0)])
+            self.assertEqual(seed_prepared_member(db), member["member"]["id"])
 
     def test_browser_selects_a_center_and_books_only_its_slots(self):
         browser, auth, member_id, order_id = self.enroll()

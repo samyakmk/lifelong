@@ -1,4 +1,3 @@
-import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -21,13 +20,10 @@ export function Results() {
     const [reportId, setReportId] = useState<number | null>(null);
     const [marker, setMarker] = useState<string | null>(null);
 
-    const fetchReports = useCallback(async (signal: AbortSignal) => {
-        const { reports, demo_collection_wait_ms: wait } = await memberRequest<{
-            reports: MemberReport[];
-            demo_collection_wait_ms: number | null;
-        }>("/member/reports", { signal });
-        return { reports, refreshAt: wait == null ? null : Date.now() + wait };
-    }, [memberRequest]);
+    const fetchReports = useCallback(
+        (signal: AbortSignal) => memberRequest<{ reports: MemberReport[] }>("/member/reports", { signal }),
+        [memberRequest],
+    );
     const fetchTrends = useCallback((signal: AbortSignal) => memberRequest<{ trends: Trend[] }>("/member/trends", { signal }), [memberRequest]);
     const fetchInsights = useCallback((signal: AbortSignal) => memberRequest<{ insights: Insight[] }>("/member/insights", { signal }), [memberRequest]);
 
@@ -36,22 +32,6 @@ export function Results() {
     const insights = useRemote(fetchInsights, section === "Insights");
     const reports = reportState.data?.reports ?? [];
     const report = reports.find((item) => item.id === reportId) ?? reports[reports.length - 1];
-    const refreshAt = reportState.data?.refreshAt;
-    const { reload: reloadReports } = reportState;
-    const { reload: reloadTrends } = trends;
-    const { reload: reloadInsights } = insights;
-
-    useFocusEffect(useCallback(() => {
-        if (refreshAt == null) {
-            return;
-        }
-        const timer = setTimeout(() => {
-            void reloadReports();
-            if (section === "Trends") void reloadTrends();
-            if (section === "Insights") void reloadInsights();
-        }, Math.max(0, refreshAt - Date.now()));
-        return () => clearTimeout(timer);
-    }, [refreshAt, reloadReports, reloadTrends, reloadInsights, section]));
 
     function openSource(id: number) {
         setReportId(id);
@@ -88,7 +68,7 @@ export function Results() {
                         <>
                             {reportState.error && <ErrorNote text={reportState.error} onRetry={() => void reportState.reload()} />}
                             {!reportState.data && !reportState.error && <Loading label="Loading your reports…" />}
-                            {reportState.data && !report && <Empty icon="doc.text" title="Reports pending" text="Your sample report will appear here automatically after the demo draw." />}
+                            {reportState.data && !report && <Empty icon="doc.text" title="Reports pending" text="Your lab report will appear here after staff publish it." />}
                             {report && <Report key={report.id} reports={reports} report={report} onSelect={setReportId} />}
                         </>
                     )}

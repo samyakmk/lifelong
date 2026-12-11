@@ -1,18 +1,18 @@
 {% extends "staff/base.html" %}
 {% block title %}Staff sign-in · Lifelong{% endblock %}
 {% block main %}
-<main id="main" class="wrap narrow">
-  <p class="eyebrow">DEMO STAFF WORKSPACE</p>
-  <h1>Staff sign-in</h1>
-  <p class="section-intro">Review new orders and track each draw through publication.</p>
-  <form method="post" class="form-card">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<main id="main" class="wrap narrow staff-sign-in">
+  <section class="form-card staff-sign-in-card" aria-labelledby="staff-sign-in-title">
+    <p class="eyebrow">DEMO STAFF WORKSPACE</p>
+    <h1 id="staff-sign-in-title">Staff sign-in</h1>
+    <p class="section-intro">Review new orders and track each draw through publication.</p>
     {% if error %}<p class="form-notice" role="alert">{{ error }}</p>{% endif %}
-    <label for="staff-email">Staff email</label>
-    <input id="staff-email" name="email" type="email" autocomplete="username" value="{{ email }}" maxlength="254" required>
-    <label for="staff-password">Staff password</label>
-    <input id="staff-password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
-    <div class="form-actions"><button class="button" type="submit">Sign in <span aria-hidden="true">→</span></button></div>
-  </form>
+    {% if google_enabled %}
+    <form method="post" action="{{ url_for('staff.google_sign_in') }}" class="staff-sign-in-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="button" type="submit">Sign in with Google</button>
+    </form>
+    {% endif %}
+  </section>
 </main>
 {% endblock %}

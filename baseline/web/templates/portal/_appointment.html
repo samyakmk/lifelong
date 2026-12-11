@@ -7,3 +7,11 @@
     {% endif %}
   </dl>
 {% endmacro %}
+
+{% macro book_another_draw(completed_order_id) %}
+  <form method="post" action="{{ url_for('web.portal.follow_up') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="completed_order_id" value="{{ completed_order_id }}">
+    <button class="button button-lime" type="submit">Book another draw <span aria-hidden="true">→</span></button>
+  </form>
+{% endmacro %}

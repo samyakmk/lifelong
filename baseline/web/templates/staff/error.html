@@ -4,6 +4,6 @@
 <main id="main" class="wrap narrow">
   <h1>{{ title }}</h1>
   <p>{{ message }}</p>
-  <a class="button" href="{{ url_for('staff.index') }}">Staff queue <span aria-hidden="true">→</span></a>
+  <a class="button" href="{{ back_url or url_for('staff.index') }}">{{ 'Back to order' if back_url else 'Staff queue' }} <span aria-hidden="true">→</span></a>
 </main>
 {% endblock %}

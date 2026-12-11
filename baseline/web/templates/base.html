@@ -11,11 +11,7 @@
   {% block styles %}{% endblock %}
   {% block scripts %}
     {% if live_revision is defined %}
-      <script src="{{ url_for('web.static', filename='live-page.js') }}" defer data-revision="{{ live_revision }}"
-              {% if demo_collection_wait_ms is defined and demo_collection_wait_ms is not none %}
-                data-wait-ms="{{ demo_collection_wait_ms }}"
-                {% if request.endpoint == 'web.portal.book' %}data-next-url="{{ url_for('web.member') }}"{% endif %}
-              {% endif %}></script>
+      <script src="{{ url_for('web.static', filename='live-page.js') }}" defer data-revision="{{ live_revision }}"></script>
     {% endif %}
   {% endblock %}
 </head>
@@ -50,10 +46,12 @@
   <footer class="site-footer">
     <div class="wrap footer-inner">
       <div><strong>Lifelong</strong><span>Fictional lab testing experience</span></div>
-      <nav aria-label="Footer">
-        <a href="{{ url_for('web.landing') }}#faq">FAQ</a>
-        <a href="{{ url_for('web.member') }}">Member access</a>
-      </nav>
+      {% block footer_navigation %}
+        <nav aria-label="Footer">
+          <a href="{{ url_for('web.landing') }}#faq">FAQ</a>
+          <a href="{{ url_for('web.member') }}">Member access</a>
+        </nav>
+      {% endblock %}
     </div>
   </footer>
 </body>

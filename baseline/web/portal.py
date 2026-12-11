@@ -1,14 +1,14 @@
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from flask import Blueprint, abort, g, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, g, redirect, render_template, request, url_for
 
 from ..catalog import DEFAULT_DRAW_CENTER_CODE, DRAW_CENTERS
 from ..chat import MAX_QUESTION_LENGTH, SUGGESTIONS, answer_question, valid_question
-from ..db import get_db
-from ..fulfillment import WorkflowError, available_slots, book_slot
-from ..orders import demo_collection_wait_ms, latest_member_order, member_dashboard
-from ..results import insights, published_reports, trends
+from ..db import close_db, get_db, refresh_cloud_slots, transaction
+from ..fulfillment import WorkflowError, available_slots, book_slot, start_follow_up
+from ..orders import member_dashboard
+from ..results import has_published_lab_import, insights, published_reports, trends
 from .live import render_live_page
 
 portal = Blueprint("portal", __name__, url_prefix="/member")
@@ -45,7 +45,8 @@ def slot_days(availability):
 
 
 @portal.route("/book", methods=["GET", "POST"])
-def book():
+@portal.route("/tests", methods=["GET", "POST"])
+def tests():
     db = get_db()
     member_id = g.member["id"]
     center_code = request.args.get("center")
@@ -69,11 +70,12 @@ def book():
                     abort(404)
                 error, status = str(failure), failure.status
             else:
-                return redirect(url_for("web.portal.book"), code=303)
+                return redirect(url_for("web.portal.tests"), code=303)
 
     # Read the appointment and the slot list from the same snapshot during a concurrent booking.
-    with db:
-        db.execute("BEGIN")
+    if center_code:
+        refresh_cloud_slots(db)
+    with transaction(db):
         dashboard = member_dashboard(db, g.member)
         availability = available_slots(db, member_id, center_code=center_code) if center_code else None
     days = slot_days(availability) if availability else {}
@@ -87,19 +89,26 @@ def book():
     ), status
 
 
+@portal.post("/tests/follow-up")
+def follow_up():
+    completed_order_id = request.form.get("completed_order_id", type=int)
+    if completed_order_id is None or completed_order_id <= 0:
+        abort(400)
+    start_follow_up(get_db(), g.member["id"], completed_order_id)
+    return redirect(url_for("web.portal.tests"), code=303)
+
+
 @portal.route("/results", methods=["GET", "POST"])
 def results():
     db = get_db()
     member_id = g.member["id"]
-    with db:
-        db.execute("BEGIN")
-        order = latest_member_order(db, member_id)
+    with transaction(db):
         reports = published_reports(db, member_id)
-    wait = demo_collection_wait_ms(order)
+        use_model = request.method == "POST" and not has_published_lab_import(db, member_id)
     tab = request.args.get("view", "report")
     if tab not in RESULT_TABS:
         tab = "report"
-    context = {"tab": tab, "tabs": RESULT_TABS, "reports": reports, "demo_collection_wait_ms": wait}
+    context = {"tab": tab, "tabs": RESULT_TABS, "reports": reports}
     status = 200
 
     if request.method == "POST" or tab == "chat":
@@ -107,7 +116,11 @@ def results():
         answer, error = None, None
         if request.method == "POST":
             if valid_question(question):
-                answer = answer_question(reports, question)
+                close_db()
+                answer = answer_question(
+                    reports, question, api_key=current_app.config["CHATGPT_API_KEY"] if use_model else None,
+                    model=current_app.config["CHAT_MODEL"],
+                )
             else:
                 error = f"Enter a question of up to {MAX_QUESTION_LENGTH} characters."
                 status = 400

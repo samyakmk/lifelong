@@ -261,6 +261,12 @@ input[type=radio], input[type=checkbox] { flex: 0 0 auto; width: 17px; height: 1
 }
 
 .staff-nav { margin-left: auto; }
+.staff-sign-in { flex: 1; display: grid; align-items: center; padding-block: clamp(28px, 6vh, 68px); }
+.staff-sign-in-card { padding: clamp(24px, 5vw, 46px); text-align: center; box-shadow: 0 14px 36px #112c220d; }
+.staff-sign-in h1 { margin-block: 10px 12px; font-size: clamp(2.7rem, 6vw, 4rem); }
+.staff-sign-in .section-intro { max-width: 32ch; margin: 0 auto 24px; text-wrap: pretty; }
+.staff-sign-in-form { display: grid; justify-items: center; }
+.staff-sign-in-form .button { width: min(100%, 260px); }
 .staff-page { padding-block: clamp(28px, 4.3vw, 62px) 70px; }
 .staff-hero { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: end; gap: 24px; padding: clamp(20px, 4vw, 48px); border-radius: var(--radius); background: var(--forest); color: var(--card); }
 .staff-hero .eyebrow, .staff-hero h1 em { color: var(--lime); }
@@ -299,6 +305,10 @@ input[type=radio], input[type=checkbox] { flex: 0 0 auto; width: 17px; height: 1
 .case-consent p { margin-top: 7px; color: var(--muted); font-size: .85rem; }
 .case-orders > h2 { margin: 0 0 13px; font-size: clamp(1.85rem, 4vw, 2.7rem); }
 .case-order { margin-bottom: 12px; scroll-margin-top: 15px; }
+.lab-action { margin-top: 14px; }
+form.lab-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+form.lab-action label { flex-basis: 100%; font-weight: 650; }
+form.lab-action input { max-width: 100%; }
 .case-order-header, .report-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
 .case-order-header h3 { margin-top: 5px; font-size: 1.9rem; }
 .case-milestones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
