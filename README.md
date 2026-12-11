@@ -1,10 +1,18 @@
 # Lifelong
 
-Lifelong is a synthetic lab-results demo. Staff register a received kit, import a validated JSON panel as a draft, and explicitly publish it to the member who owns the order. The member website and iOS app read the same published report.
+Lifelong gives patients one place to follow lab results over time and gives clinical teams a way to manage corrections, redraws, and urgent follow-up. The [backend and data design](lifelong-backend-design.pdf) covers the production architecture, HIPAA safeguards, capacity assumptions, and field-by-field data model.
 
-The app uses Flask and SQLite locally. On Google Cloud, separate staff and member services run on Cloud Run and share Cloud SQL for PostgreSQL. The hosted staff and member database roles have separate grants. [Deployment and database setup](docs/google-cloud.md)
+## Architecture
 
-## Run the demo
+| Area | Runnable application | Production design |
+| --- | --- | --- |
+| Patient and staff access | Patients register with email and password. Web sessions use cookies and the member API issues bearer tokens. Staff sign in with an allowlisted Google account. | Patients use Sign in with Google through Identity Platform. API Gateway validates tokens for JSON requests. The HTTPS load balancer routes browser page requests to the web service, which checks the session cookie. Staff use Identity-Aware Proxy and MFA. The application enforces patient, delegate, role, and case permissions. |
+| Lab intake and release | Staff register a kit, upload a synthetic JSON panel, and publish it. The patient sees the same released report on web and mobile. | Labs send HL7 v2 or FHIR results through Cloud Healthcare API. Pub/Sub and Cloud Tasks route work to Cloud Run. Clinical policy determines which verified normal results can be released automatically. Reviewers handle exceptions with AI triage support. Critical results have a separate acknowledgment and escalation workflow. |
+| Storage and operations | Flask uses SQLite locally. Hosted patient and staff services share Cloud SQL for PostgreSQL with separate database grants. The staff portal records kit receipt, import, and publication. | Cloud SQL retains report versions, typed observations, and append-only audit events. Cloud Logging and Logs Explorer support investigations. Cloud Monitoring provides dashboards and alerts. BigQuery and Data Studio serve approved aggregate metrics. |
+
+Use fictional patients and generated results in the runnable application. The design describes the access reviews, vendor agreements, risk analysis, and operating controls required before handling real patient data. For the current runtime and database configuration, see the [deployment guide](docs/google-cloud.md).
+
+## Run locally
 
 From the repository root, set up Python 3.12 and start the web app:
 
@@ -28,7 +36,7 @@ LIFELONG_STAFF_GOOGLE_EMAIL=your-authorized-google-email
 
 ### Import and publish a 1,000-measurement panel
 
-Generate a disposable upload file outside the repository:
+This walkthrough exercises the upload limit of 1,000 measurements. Generate a disposable file outside the repository:
 
 ```sh
 mkdir -p ../helios-demo-reports
@@ -42,9 +50,9 @@ mkdir -p ../helios-demo-reports
 4. Upload the same file through **Verify replay**. The case still has one draft and one import event. A report for a different kit or a conflicting version is rejected.
 5. Select **Publish to member** and open **Activity log** to see who received, imported, and published the report. Refresh member **Results** to see the measurements.
 
-For another walkthrough against the same database, use a new synthetic member and generate a panel with new kit and lab report IDs. For a prepared trends and chat walkthrough, run `npm run demo:seed` before starting the local server. [Prepared member and API walkthrough](docs/member-api.md#ask-about-the-prepared-members-ldl-change) · [iOS simulator](mobile/README.md)
+For another walkthrough against the same database, use a new synthetic member and generate a panel with new kit and lab report IDs. For a prepared trends and chat walkthrough, run `npm run demo:seed` before starting the local server. [Prepared member and API walkthrough](docs/member-api.md#ask-about-the-prepared-members-ldl-change) · [Mobile simulator setup](mobile/README.md)
 
-## Lab report format
+## Synthetic upload format
 
 Uploads accept UTF-8 JSON up to 384 KiB with 1–1,000 measurements. Use version 1, set `synthetic` to `true`, and use unique `DEMO-` IDs. Match the `kit_id` to the kit registered on the selected order. Measurement codes must be unique in a report, values and bounds must be finite, and either reference bound may be `null`.
 
@@ -68,14 +76,12 @@ Uploads accept UTF-8 JSON up to 384 KiB with 1–1,000 measurements. Use version
 }
 ```
 
-## Data flow and access controls
+## Local workflow and access controls
 
 - **Match the specimen.** Staff register a unique kit to one order. A member can book a draw, or staff can register a received at-home kit on an approved order. The selected case, order, and registered kit must agree before import.
 - **Keep writes consistent.** On PostgreSQL, lab mutations lock the target order so unrelated orders can progress concurrently. A transaction records the normalized measurements, source report ID, payload digest, order transition, and activity event together. A replay of the same report ID and normalized payload is safe. Conflicting content or reuse of that report ID for another order is rejected.
 - **Require explicit release.** Publication updates the report, order, and activity log in one transaction. Member web and API lookups use the authenticated member’s ID and require publication. Staff sign in with a configured verified Google account, and staff write forms require CSRF tokens.
 - **Limit data handling.** Use fictional members and generated measurements only. The import stores normalized fields and a digest without archiving the uploaded file. The activity log records workflow mutations. Chat uses local report lookup for members with a published lab import. Prepared synthetic fixtures can use the optional model integration.
-
-Handling real protected health information would require a HIPAA applicability and risk assessment, appropriate business associate agreements, and operating controls for access review, monitoring, retention, and incident response. [HHS cloud computing guidance](https://www.hhs.gov/hipaa/for-professionals/special-topics/health-information-technology/cloud-computing/index.html)
 
 ## Checks
 
@@ -88,12 +94,21 @@ npm --prefix mobile run typecheck
 
 Tests cover lab validation, replay, rollback, draft isolation, publication, booking, and authentication. Install `requirements-cloud.txt` to include the hosted route tests.
 
-## PostgreSQL capacity check
+## Capacity planning
 
-The demo Cloud SQL run used six workers and an isolated synthetic schema. It completed 24 imports and 24 concurrent reads of 1,000-measurement panels. The 95th percentile was 1.95 seconds for import and 0.85 seconds for reading a published report. Timings include connection and proxy latency. Browser traffic, authentication, and Cloud Run cold starts were outside this benchmark.
+The design assumes two panels per patient per year and 100 observations per panel. The burst estimate assumes 1% of patients each receive one panel in the same 15 minutes.
 
-At 100,000 members with two 1,000-measurement panels each per year, plan for 200 million measurement rows annually. If 1% of members receive a panel in the same 15-minute window, the intake rate is about 1.1 panels per second before retries. Validate the peak import rate, member reads, storage growth, and database connection budget together before committing to a capacity target. Use the [deployment guide](docs/google-cloud.md#upgrade-an-existing-demo) for readiness and monitoring.
+| Patients | Panels per year | Observations per year | Burst panels/sec | Burst observations/sec |
+| ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 200,000 | 20 million | 1.1 | 110 |
+| 10 million | 20 million | 2 billion | 111 | 11,100 |
+
+These figures size the workload for testing. At 10 million patients, even a 10% manual-review rate would send about 5,480 cases a day to clinical staff. Validate staffing and release times alongside import throughput, database connections, and storage growth.
+
+### Measured PostgreSQL benchmark
+
+A six-worker Cloud SQL run in an isolated schema completed 24 imports and 24 concurrent reads using 1,000-measurement synthetic panels. The 95th percentile was 1.95 seconds for an import and 0.85 seconds for a published report read. Timings include the database connection and proxy. The run exercised the database path only.
 
 Run `.venv/bin/python -m scripts.benchmark_lab` with a PostgreSQL test connection configured as in the [deployment guide](docs/google-cloud.md#initialize-cloud-sql). The benchmark creates and removes a disposable schema.
 
-[Member JSON API](docs/member-api.md) · [iOS simulator](mobile/README.md)
+[Member JSON API](docs/member-api.md) · [Mobile simulator setup](mobile/README.md)

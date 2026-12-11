@@ -1,6 +1,6 @@
-# Lifelong for iOS
+# Lifelong mobile app
 
-This Expo React Native app uses the Flask member API for registration, sign-in, order status, booking, published reports, trends, insights, and chat. The Simulator path uses Expo Go with SDK 57. It was exercised on an iPhone 17 Pro with iOS 26.2 and Xcode 26.2.
+This Expo React Native app uses the Flask member API for registration, sign-in, order status, booking, published reports, trends, insights, and chat. The current client signs in with email and password. The [backend and data design](../lifelong-backend-design.pdf) describes the planned Google sign-in and API Gateway flow. The simulator instructions below use Expo Go with SDK 57 and were exercised on an iPhone 17 Pro with iOS 26.2 and Xcode 26.2.
 
 ## Run from the repository root
 
@@ -31,9 +31,9 @@ EXPO_PUBLIC_LIFELONG_API_URL=http://127.0.0.1:5053/api/v1 npm run ios
 
 The API URL is public configuration baked into the bundle. Restart Metro with the new value when switching instances. The npm Expo scripts disable loading dotenv files. The app stores the bearer session in SecureStore and scopes it to the configured API URL. The API issues sessions for 24 hours.
 
-## Rehearse on the simulator
+## Explore results and booking
 
-- Sign in as **Casey Harper** using the [prepared account credentials](../docs/member-api.md#ask-about-the-prepared-members-ldl-change). Leave the member signed in before the interview.
+- Sign in as **Casey Harper** using the [prepared account credentials](../docs/member-api.md#ask-about-the-prepared-members-ldl-change).
 - Open **Results**. The latest report opens first. Use **Choose draw** for the baseline report and **Trends** to select a biomarker. The default LDL trend shows 142 mg/dL on April 10, 2025 and 104 mg/dL on October 16, 2025.
 - Open **Insights** to see the comparisons computed by Flask. In **Chat**, tap “What changed in my LDL cholesterol since my first test?” or type it. The answer should give the 38 mg/dL decrease and link both source draws.
 - Rehearse booking with a separate synthetic member. Tap **Register** on the sign-in screen, complete intake and demo consent, then tap **Create account**. Home opens with **Book a draw**. Select a slot and confirm. Register the received synthetic kit, import a report, and publish it in the staff portal. Refresh Home and select **Open Results** to view the report.
