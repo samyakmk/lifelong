@@ -51,17 +51,14 @@
             <div><dt>Collected</dt><dd>{{ order.collected_at | visit_time }}</dd></div>
           </dl>
 
-          {% if lab %}
-            <p>Kit <code>{{ lab.kit_id }}</code>{% if lab.lab_report_id %} · Source report <code>{{ lab.lab_report_id }}</code>{% endif %}</p>
-          {% elif order.status in ('approved', 'booked', 'collected') %}
-            <form class="lab-action" method="post" action="{{ url_for('staff.register_kit', member_id=member.id, order_id=order.id) }}">
+          {% set can_import = not report and order.status in lab_intake_statuses %}
+          {% if can_import %}
+            <form class="lab-action" method="post" action="{{ url_for('staff.import_sample', member_id=member.id, order_id=order.id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <label for="kit-{{ order.id }}">Received synthetic kit ID</label>
-              <input id="kit-{{ order.id }}" name="kit_id" placeholder="DEMO-KIT-001" maxlength="45" autocomplete="off" spellcheck="false" required>
-              <button class="button button-small" type="submit">Register received kit</button>
+              <button class="button button-small" type="submit">Use demo report</button>
             </form>
           {% endif %}
-          {% if lab and (lab.lab_report_id or order.status == 'collected') %}
+          {% if can_import or (lab and lab.lab_report_id) %}
             <form class="lab-action" method="post" enctype="multipart/form-data"
                   action="{{ url_for('staff.upload_report', member_id=member.id, order_id=order.id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

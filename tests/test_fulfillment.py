@@ -131,20 +131,18 @@ class FulfillmentTests(unittest.TestCase):
         other_auth = self.prepared()
         browser, auth, member_id, order_id = self.enroll()
         case_path = f"/staff/members/{member_id}"
-        self.assertIn(b"Register received kit", self.staff.get(case_path).data)
+        case = self.staff.get(case_path)
+        self.assertIn(b"Use demo report", case.data)
+        self.assertIn(b"Import draft", case.data)
         self.assertEqual(self.lab_post(member_id, order_id, "publish").status_code, 409)
         payload = self.lab_payload(order_id)
-        kit = {"kit_id": payload["kit_id"]}
-        self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", kit).status_code, 303)
-        self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", kit).status_code, 303)
-        self.assertIn(b"At-home kit", self.staff.get(case_path).data)
-        dashboard = self.client.get(PREFIX + "/member", headers=auth).json
-        self.assertEqual(dashboard["order"]["status"], "collected")
-        self.assertIsNone(dashboard["appointment"])
         self.assertEqual(self.upload(member_id, order_id, payload).status_code, 303)
         self.assertEqual(self.upload(member_id, order_id, payload).status_code, 303)
         case = self.staff.get(case_path)
-        self.assertIn(payload["lab_report_id"].encode(), case.data)
+        self.assertIn(b"At-home kit", case.data)
+        dashboard = self.client.get(PREFIX + "/member", headers=auth).json
+        self.assertEqual(dashboard["order"]["status"], "results_imported")
+        self.assertIsNone(dashboard["appointment"])
         self.assertIn(b"136 mg/dL", case.data)
         self.assertIn(b"Publish to member", case.data)
         with self.app.app_context():
@@ -174,7 +172,7 @@ class FulfillmentTests(unittest.TestCase):
             response = browser.post("/member/results?view=chat", data={"csrf_token": token, "question": "What is my latest LDL?"})
             self.assertIn(b"136 mg/dL", response.data)
 
-    def test_upload_requires_staff_csrf_matching_kit_and_valid_payload(self):
+    def test_upload_requires_staff_csrf_and_valid_synthetic_payload(self):
         self.staff_login()
         browser, _, member_id, order_id = self.enroll()
         _, _, other_member, other_order = self.enroll(email="second@example.test")
@@ -182,7 +180,6 @@ class FulfillmentTests(unittest.TestCase):
         payload = self.lab_payload(order_id)
         self.assertEqual(browser.post(url).status_code, 403)
         self.assertEqual(self.staff.post(url).status_code, 400)
-        self.assertEqual(self.upload(member_id, order_id, payload).status_code, 409)
         kit = {"kit_id": payload["kit_id"]}
         self.assertEqual(self.lab_post(other_member, order_id, "receive-kit", kit).status_code, 404)
         self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", kit).status_code, 303)
@@ -196,7 +193,7 @@ class FulfillmentTests(unittest.TestCase):
             ({**payload, "synthetic": False}, 422),
             ({**payload, "schema_version": True}, 422),
             ({**payload, "patient": "unexpected"}, 422),
-            ({**payload, "kit_id": "DEMO-WRONG-999"}, 409),
+            ({**payload, "kit_id": float("nan")}, 422),
             ({**payload, "measurements": [payload["measurements"][0]] * 2}, 422),
             ({**payload, "measurements": [{**payload["measurements"][0], "value": float("nan")}]}, 422),
             ({**payload, "measurements": [{**payload["measurements"][0], "reference_low": 5, "reference_high": 4}]}, 422),
@@ -206,22 +203,49 @@ class FulfillmentTests(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(get_db().execute("SELECT count(*) FROM lab_imports").fetchone()[0], 0)
             self.assertEqual(get_db().execute("SELECT count(*) FROM reports").fetchone()[0], 0)
-        self.assertEqual(self.upload(member_id, order_id, payload).status_code, 303)
+        without_ids = {key: value for key, value in payload.items() if key not in {"kit_id", "lab_report_id"}}
+        self.assertEqual(self.upload(member_id, order_id, without_ids).status_code, 303)
         changed = {**payload, "measurements": [{**payload["measurements"][0], "value": 27}]}
         self.assertEqual(self.upload(member_id, order_id, changed).status_code, 409)
-        duplicate = {**other_payload, "lab_report_id": payload["lab_report_id"]}
-        self.assertEqual(self.upload(other_member, other_order, duplicate).status_code, 409)
+        self.assertEqual(self.upload(other_member, other_order, without_ids).status_code, 303)
+
+    def test_demo_upload_accepts_existing_kit_and_reuses_file_across_orders(self):
+        self.staff_login()
+        _, _, member_id, order_id = self.enroll(name="John Demo")
+        kit_id = "DEMO-ALREADY-RECEIVED"
+        self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", {"kit_id": kit_id}).status_code, 303)
+
+        payload = self.lab_payload(order_id)
+        for _ in range(2):
+            self.assertEqual(self.upload(member_id, order_id, payload).status_code, 303)
+        _, _, other_member, other_order = self.enroll(email="other@example.test")
+        self.assertEqual(self.upload(other_member, other_order, payload).status_code, 303)
+        with self.app.app_context():
+            db = get_db()
+            kit = db.execute("SELECT kit_id FROM lab_kits WHERE order_id = ?", (order_id,)).fetchone()
+            self.assertEqual(kit["kit_id"], kit_id)
+            self.assertEqual(db.execute("SELECT count(*) FROM lab_imports").fetchone()[0], 2)
+        self.assertEqual(self.lab_post(member_id, order_id, "publish").status_code, 303)
+
+    def test_built_in_demo_report_can_be_released_without_uploading_a_file(self):
+        self.staff_login()
+        browser, _, member_id, order_id = self.enroll()
+        for _ in range(2):
+            self.assertEqual(self.lab_post(member_id, order_id, "import-sample").status_code, 303)
+        self.assertIn(b"Reports pending", browser.get("/member/results").data)
+        self.assertEqual(self.lab_post(member_id, order_id, "publish").status_code, 303)
+        self.assertIn(b"136 mg/dL", browser.get("/member/results").data)
 
     def test_failed_import_rolls_back_and_concurrent_replays_make_one_draft(self):
         _, auth, member_id, order_id = self.enroll()
         self.staff_login()
         payload = self.lab_payload(order_id)
-        kit = {"kit_id": payload["kit_id"]}
-        self.assertEqual(self.lab_post(member_id, order_id, "receive-kit", kit).status_code, 303)
         with self.app.app_context():
             db = get_db()
             with self.assertRaisesRegex(sqlite3.IntegrityError, "Missing lab import"):
                 with db:
+                    db.execute("INSERT INTO lab_kits (order_id, kit_id) VALUES (?, ?)", (order_id, payload["kit_id"]))
+                    collect_sample(db, order_id, datetime.now(UTC).isoformat())
                     import_report(db, order_id, fixture("sample-report.json"), datetime.now(UTC).isoformat())
                     advance(db, order_id, "results_imported")
             db.execute(
@@ -232,8 +256,9 @@ class FulfillmentTests(unittest.TestCase):
             self.upload(member_id, order_id, payload)
         with self.app.app_context():
             db = get_db()
-            for table in ("reports", "lab_imports"):
+            for table in ("reports", "lab_imports", "lab_kits", "lab_audit_events"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT status FROM orders WHERE id = ?", (order_id,)).fetchone()["status"], "approved")
             db.execute("DROP TRIGGER fail_import")
 
         def upload_replay(_):

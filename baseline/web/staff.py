@@ -6,7 +6,7 @@ from ..catalog import INTAKE_QUESTIONS
 from ..db import get_db, transaction
 from ..fulfillment import WorkflowError
 from ..google_staff import StaffGoogleError
-from ..lab import MAX_REPORT_BYTES, import_lab_report, parse_report, publish_lab_report, receive_kit
+from ..lab import LAB_INTAKE_STATUSES, MAX_REPORT_BYTES, import_lab_report, parse_report, publish_lab_report, receive_kit
 from ..orders import ORDER_STEPS, member_orders
 from ..results import reference_text, staff_reports
 from .live import render_live_page
@@ -155,7 +155,7 @@ def case(member_id):
         member=member, intake=intake, consents=consents, orders=orders, reports=reports,
         lab_sources=lab_sources, audit_events=audit_events,
         questions=INTAKE_QUESTIONS, draw_times=LEGACY_DRAW_TIMES, steps=ORDER_STEPS,
-        reference_text=reference_text,
+        reference_text=reference_text, lab_intake_statuses=LAB_INTAKE_STATUSES,
     )
 
 
@@ -182,6 +182,12 @@ def upload_report(member_id, order_id):
         raise WorkflowError("missing_report", "Choose one synthetic JSON report to upload.", 422)
     payload = parse_report(reports[0].stream.read(MAX_REPORT_BYTES + 1))
     import_lab_report(get_db(), member_id, order_id, payload, session["staff_google"]["email"])
+    return case_after_action(member_id, order_id)
+
+
+@staff.post("/members/<int:member_id>/orders/<int:order_id>/import-sample")
+def import_sample(member_id, order_id):
+    import_lab_report(get_db(), member_id, order_id, payload=None, actor=session["staff_google"]["email"])
     return case_after_action(member_id, order_id)
 
 

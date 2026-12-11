@@ -34,9 +34,17 @@ LIFELONG_STAFF_GOOGLE_CLIENT_SECRET=your-local-client-secret
 LIFELONG_STAFF_GOOGLE_EMAIL=your-authorized-google-email
 ```
 
-### Import and publish a 1,000-measurement panel
+### Show lab results in the demo
 
-This walkthrough exercises the upload limit of 1,000 measurements. Generate a disposable file outside the repository:
+1. Create a fictional member at `http://127.0.0.1:5050/join` and confirm the simulated order.
+2. Open `http://localhost:5050/staff`, sign in, open the member’s order, and select **Use demo report**.
+3. Select **Publish to member**, then refresh **Results** in the member tab.
+
+**Use demo report** works on an order with a kit already registered. For a prepared trends and chat walkthrough, run `npm run demo:seed` before starting the local server. [Prepared member and API walkthrough](docs/member-api.md#ask-about-the-prepared-members-ldl-change) · [Mobile simulator setup](mobile/README.md)
+
+### Upload and publish a 1,000-measurement file
+
+This walkthrough exercises the upload limit of 1,000 measurements. Use `../helios-demo-reports/panel-1000.json` if you already have it. To generate a disposable file outside the repository:
 
 ```sh
 mkdir -p ../helios-demo-reports
@@ -45,23 +53,21 @@ mkdir -p ../helios-demo-reports
 ```
 
 1. Open `http://127.0.0.1:5050/join` and create a member using a fictional name and an `example.test` email. Confirm the simulated order.
-2. Open `http://localhost:5050/staff`, sign in with the authorized Google account, and open that member’s case. Enter `DEMO-KIT-001` and select **Register received kit**. A booked order can use the same import flow.
+2. Open `http://localhost:5050/staff`, sign in with the authorized Google account, and open that member’s case. Pick the approved or booked order.
 3. Upload `panel-1000.json` and select **Import draft**. Confirm the draft shows 1,000 measurements. Open member **Results** in the first tab and confirm it still shows **Reports pending**.
-4. Upload the same file through **Verify replay**. The case still has one draft and one import event. A report for a different kit or a conflicting version is rejected.
+4. Upload the same file through **Verify replay**. The case still has one draft and one import event.
 5. Select **Publish to member** and open **Activity log** to see who received, imported, and published the report. Refresh member **Results** to see the measurements.
 
-For another walkthrough against the same database, use a new synthetic member and generate a panel with new kit and lab report IDs. For a prepared trends and chat walkthrough, run `npm run demo:seed` before starting the local server. [Prepared member and API walkthrough](docs/member-api.md#ask-about-the-prepared-members-ldl-change) · [Mobile simulator setup](mobile/README.md)
+You can reuse the file on another demo order.
 
 ## Synthetic upload format
 
-Uploads accept UTF-8 JSON up to 384 KiB with 1–1,000 measurements. Use version 1, set `synthetic` to `true`, and use unique `DEMO-` IDs. Match the `kit_id` to the kit registered on the selected order. Measurement codes must be unique in a report, values and bounds must be finite, and either reference bound may be `null`.
+Uploads accept UTF-8 JSON up to 384 KiB with 1–1,000 measurements. Use version 1 and set `synthetic` to `true`. The demo attaches the report to the order you opened and creates a kit ID internally when needed. Older files can include `kit_id` and `lab_report_id` as optional strings. Measurement codes must be unique in a report, values and bounds must be finite, and either reference bound may be `null`.
 
 ```json
 {
   "schema_version": 1,
   "synthetic": true,
-  "kit_id": "DEMO-KIT-001",
-  "lab_report_id": "DEMO-REPORT-001",
   "measurements": [
     {
       "code": "ldl",
@@ -78,8 +84,8 @@ Uploads accept UTF-8 JSON up to 384 KiB with 1–1,000 measurements. Use version
 
 ## Local workflow and access controls
 
-- **Match the specimen.** Staff register a unique kit to one order. A member can book a draw, or staff can register a received at-home kit on an approved order. The selected case, order, and registered kit must agree before import.
-- **Keep writes consistent.** On PostgreSQL, lab mutations lock the target order so unrelated orders can progress concurrently. A transaction records the normalized measurements, source report ID, payload digest, order transition, and activity event together. A replay of the same report ID and normalized payload is safe. Conflicting content or reuse of that report ID for another order is rejected.
+- **Attach results to the selected order.** Staff can import synthetic results on an approved or booked order. The app uses the order’s existing kit or creates a synthetic kit during import.
+- **Keep writes consistent.** On PostgreSQL, lab mutations lock the target order so unrelated orders can progress concurrently. A transaction records the normalized measurements, internal report ID, payload digest, order transition, and activity events together. Replaying the same file preserves the original report, and each order accepts one report.
 - **Require explicit release.** Publication updates the report, order, and activity log in one transaction. Member web and API lookups use the authenticated member’s ID and require publication. Staff sign in with a configured verified Google account, and staff write forms require CSRF tokens.
 - **Limit data handling.** Use fictional members and generated measurements only. The import stores normalized fields and a digest without archiving the uploaded file. The activity log records workflow mutations. Chat uses local report lookup for members with a published lab import. Prepared synthetic fixtures can use the optional model integration.
 
